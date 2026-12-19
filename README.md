@@ -77,21 +77,21 @@ pascal-editor/
    │  ├─ BaseTool.ts  └─ raycast.ts / snap.ts / paintSpecs.ts / types.ts / index.ts
    │  └─ Select / Wall / Window / Door / Stair / Railing / Pillar / Roof / Truss /
    │     Terrain / GroundPaint / Paint / Item / Nature / Measure 工具
-   ├─ building/                # 古建（building-main 参数化古建接入，阶段 1 方案 C）
+   ├─ building/                # 古建（building-main 参数化古建接入；已挂进编辑器主场景）
    │  ├─ assetUrl.ts           # 资产访问（public/building 相对 base）
-   │  ├─ buildingStageRegistry.ts  # 叠加层根注册表 + window.__buildingStage 诊断出口
-   │  ├─ cameraSync.ts / BuildingSceneBridge.tsx  # 每帧把编辑器相机矩阵拷到 R3F 相机
-   │  ├─ BuildingOverlay.tsx   # 透明 R3F Canvas 叠加层（frameloop=demand，漫游隐藏）
-   │  ├─ Stage.tsx / scene/    # 古建 Stage 场景拆分（memo + 增量重建）
+   │  ├─ buildingStageRegistry.ts  # 古建根注册表 + window.__buildingStage 诊断出口
+   │  ├─ BuildingOverlay.tsx   # 资产就绪后 buildBuildingRoot() 挂进主场景，参数 / 资产变化即重建
+   │  ├─ useSceneFrame.ts / useBuildingMaterialPolicy.ts  # 帧回调注册 / 主循环驱动的材质策略
+   │  ├─ Stage.tsx / scene/    # 历史 R3F 对照源（退出渲染链路，pieces.test.ts 校验清单）
    │  ├─ core/spec/            # 古建参数模型 / 几何构建纯函数 + SPEC_DEPS（71 字段依赖）
    │  ├─ params.ts             # patchBuildingParams / propagateComboPatch / 预设解析 / 深拷贝
-   │  ├─ ghost.ts / materialPolicy.ts / BuildingMaterialPolicy.tsx  # 隐藏>幽灵>素模>正常
+   │  ├─ ghost.ts / materialPolicy.ts  # 隐藏 > 幽灵 > 素模 > 正常（编辑器主场景统一驱动）
    │  ├─ exportBuilding.ts     # 克隆古建根 + 材质归一 + 合并导出 .glb
-   │  ├─ scene/assets.ts       # 阶段 2 GLB 资产异步加载器（URL 缓存 / 并发去重 / useStageAsset）
-   │  ├─ scene/pieces.ts       # 阶段 2 构件清单（17 组 / 依赖顺序 / 已替换开关 / depKeys）
-   │  ├─ scene/builders/       # 阶段 2 命令式构件构建器：buildXxx() → Object3D + 释放（taiming / steps / pillars / solid / batch / efang / queti / bawangquan / beams / upperFrame / dougong / pingzuo / purlin / rafter / wangban / tile / octagon / splice / effects / root 整栋总装）
-   │  ├─ scene/ImperativeNodes.tsx / useImperativeObject.ts  # 命令式构件的 R3F 挂载节点（过渡层）
-   │  └─ 单测：params / cameraSync / materialPolicy / exportBuilding / persistence（见测试覆盖摘要）
+   │  ├─ scene/assets.ts       # GLB / 贴图异步加载器（URL 缓存 / 并发去重 / useStageAssets）
+   │  ├─ scene/pieces.ts       # 阶段 2 构件清单（17 组 / 依赖顺序 / 全部已替换开关 / depKeys）
+   │  ├─ scene/builders/       # 命令式构件构建器：buildXxx() → Object3D + 释放（taiming / steps / pillars / solid / batch / efang / queti / bawangquan / beams / upperFrame / dougong / pingzuo / purlin / rafter / wangban / tile / octagon / splice / effects / root 整栋总装）
+   │  ├─ scene/ImperativeNodes.tsx / useImperativeObject.ts  # 历史 R3F 过渡层（退出渲染链路）
+   │  └─ 单测：params / materialPolicy / exportBuilding / persistence（见测试覆盖摘要）
    ├─ scene/                   # 场景与渲染宿主
    │  ├─ SceneManager.ts       # 单例：renderer / 透视+正交相机 / OrbitControls / 光照 / 三视图渲染
    │  ├─ sceneStore.ts         # 场景实体 CRUD、CSG 开洞、城市导入、门窗开合、缺失模型恢复
@@ -153,28 +153,29 @@ pascal-editor/
 4. **入口无 React StrictMode**：场景管理器与渲染宿主是单例、项目库启动恢复是异步的，StrictMode 开发态双挂载会触发「先 dispose 再重挂」，因此根挂载不包 StrictMode。
 5. **2D / 分屏视图下的交互**：2D 正交视图中键拖拽平移、滚轮缩放，右键不旋转（轨道相机被禁用）；分屏为左 3D、右 2D，右半屏中键拖拽平移 2D 俯视、滚轮只缩放 2D 正交相机，左半屏的中键平移 / 滚轮缩放 / 右键旋转仍归透视轨道相机。分屏右半屏的落点拾取仍按透视相机计算（正交模式全屏时使用正交相机）。
 6. **漫游实现**：漫游不是注册到 ToolManager 的 Tool，而是独立的 `WalkController`（由 App 在 `mode === 'walk'` 时挂接与释放）；操作与参数（EYE_H=1.65、WASD、Shift 加速、E 开关门窗、ESC 退出）与原版一致。
-7. **真实渲染手感的自动化范围**：单元 / 组件测试在 Node / jsdom 中覆盖逻辑与 UI；WebGL 渲染、鼠标拖拽与漫游手感由 Playwright E2E（Edge 无头）做冒烟验证；古建叠加层额外用 `npm run shot:building` 对画布做逐像素基线对比（其余编辑器内容未做逐像素回归）。
+7. **真实渲染手感的自动化范围**：单元 / 组件测试在 Node / jsdom 中覆盖逻辑与 UI；WebGL 渲染、鼠标拖拽与漫游手感由 Playwright E2E（Edge 无头）做冒烟验证；古建额外用 `npm run shot:building` 对画布做逐像素基线对比（其余编辑器内容未做逐像素回归）。
 8. **家具暂无 3D 幽灵预览**：建墙、楼梯、栏杆、屋顶、屋架、门窗、支柱都有实时 3D 半透明幽灵预览（建墙 / 楼梯 / 栏杆 / 屋顶 / 屋架在 3D 幽灵之外仍保留橙色地面引导线与尺寸标注）；家具工具暂未显示跟随光标的模型幽灵（落点仍按吸附网格确定，点击即放置）。
 
-## 古建叠加层（building-main 接入，阶段 1 方案 C）
+## 古建（building-main 接入）
 
-原 building-main 的古建参数化渲染代码已整体迁入 `src/building/`，以**透明 R3F 叠加层**的方式叠在编辑器 `.stage` 上（不替换主场景 renderer）：
+原 building-main 的古建参数化渲染代码已整体迁入 `src/building/`，阶段 1 先以透明 R3F 叠加层跑通，阶段 2（方案 B）逐构件替换为命令式 `buildXxx()` 后，**已挂进编辑器主场景**（唯一的 renderer / scene / 光照）：
 
-- **渲染**：`BuildingOverlay` 挂唯一一个 `<Canvas frameloop="demand">`，`BuildingSceneBridge` 在 `useFrame` 中把编辑器相机矩阵拷给 R3F 相机（`cameraSync.ts`，3D / 分屏用透视、2D 用正交矩阵原样套用）；`SceneManager` 每帧 afterRender 回调 `invalidate()` 驱动叠加层补帧。古建根 `<group name="building.<id>">` 注册进 `buildingStageRegistry`，供拾取 / 选中框 / 导出 / 楼层可见性读取；`window.__buildingStage` 暴露只读诊断出口（scene / renderer / roots）。
+- **渲染**：`BuildingOverlay` 等资产就绪后调用 `buildBuildingRoot()` 把整栋古建装配成一棵 `Object3D` 经 `scene.add()` 挂进 `SceneManager` 主场景；参数 / 资产 / 画布尺寸变化即卸旧根（`disposeBuiltObject`）并重建。古建与编辑器物体共用相机与光照，阴影可落到地面、互相投影；漫游 / 2D / 分屏随主场景视口一同渲染，无需相机矩阵复制。古建根 `<group name="building.<id>">` 注册进 `buildingStageRegistry`，供拾取 / 选中框 / 导出 / 楼层可见性读取；`window.__buildingStage` 暴露只读诊断出口。
 - **参数面板**：选中古建时 Inspector 走 `BuildingEditor`，完全沿用编辑器原生 Inspector 风格（复用 `Inspector.module.css` 的行 / 滑块 / 色板 / 开关 / 操作按钮语言，未引入 building-main 样式）。`BData` 共 **71 个字段**：**64 个可编辑** + **7 个只读**（`combo_type / template_name` 由预设下拉控制，`dg_height / dg_extend / tile_width / tile_width_real / tile_length` 为派生量）。字段按 9 组折叠（定位 / 组合与预设 / 模数与尺度 / 台基踏跺与廊 / 柱网 / 斗栱 / 屋顶 / 瓦作 / 显示），全部 71 个字段登记在 `SPEC_DEPS` 中，改任一字段只增量重算受影响构件。
 - **预设与组合**：`COMBO_PRESETS` 整组替换 `b + instances`；组合模式按 `COMBO_SAFE_KEYS` 白名单向各子实例联动、按各自 `dg_scale` / 柱网 / 收山重算；`COMBO_LOCKED_KEYS`（柱网 10 键）在面板锁定；`use_hallway ↔ hallway_side` 双向同步。
-- **历史**：滑块连续拖动走 `scheduleCommit('修改古建参数', 200)` 合并为 1 条；离散操作走 `pushHistory('修改古建参数')` 每步一条。撤销 / 重做是整场景快照恢复，不重建 Canvas；恢复后原选中实体若仍存在则保留选中，面板控件按 store 回显。
-- **材质统一策略**：`materialPolicy.ts` 按 隐藏 > 幽灵 > 素模 > 正常 逐根本地化克隆材质并保留 `onBeforeCompile` 自定义；`ghost.ts` 负责透明幽灵态并记录原阴影开关；独立 `ClayMode` 不再作用于古建。楼层显示模式（ghost / section / only）、视图材质开关、漫游隐藏均通过该策略统一生效。
+- **历史**：滑块连续拖动走 `scheduleCommit('修改古建参数', 200)` 合并为 1 条；离散操作走 `pushHistory('修改古建参数')` 每步一条。撤销 / 重做是整场景快照恢复，不重建整栋古建根；恢复后原选中实体若仍存在则保留选中，面板控件按 store 回显。
+- **材质统一策略**：`materialPolicy.ts` 按 隐藏 > 幽灵 > 素模 > 正常 逐根本地化克隆材质并保留 `onBeforeCompile` 自定义；`ghost.ts` 负责透明幽灵态并记录原阴影开关。楼层显示模式（ghost / section / only）、视图材质开关均由编辑器主场景统一驱动；`useBuildingMaterialPolicy` 在主循环按签名兜底新网格 / 异步资产，光照与阴影由 `SceneManager.applyFixedLighting` 提供。
 - **导出模型**：`exportBuilding.ts` 克隆主场景 + 每栋古建根（强制可见、经 `materialForExport` 归一材质并去掉内部标记），合并交给 `glbIO.exportGlbFile`，导出结束在 `finally` 释放克隆材质与子节点。
 - **项目文件**：`BuildingRec.b` 完整保存全部 71 个字段，`.json` 导出不裁剪；读档经 `normalizeBData` 逐字段收窄、派生量保留存档值；`serialize → parse → serialize` 字节一致，撤销 / 重做快照走同一序列化路径。
 
-### 阶段 2（方案 B：按构件命令式重建，进行中）
+### 阶段 2（方案 B：按构件命令式重建，已完成）
 
-阶段 2 的目标是把 `Stage.tsx` 的 R3F 组件树逐构件替换为不依赖 React 的 `buildXxx(): Object3D`，
-最终移除透明叠加层、把古建挂进编辑器主场景，收敛为**单 renderer / 单 scene**。
+阶段 2 把 `Stage.tsx` 的 R3F 组件树逐构件替换为不依赖 React 的 `buildXxx(): Object3D`，
+最终移除了透明叠加层、把古建挂进编辑器主场景，收敛为**单 renderer / 单 scene**。
 
 **过程不跳步**：每批只替换清单里的下一个构件，替换后的命令式对象仍用 `<primitive>` 挂在原叠加层
-Canvas 内（同一相机 / 灯光 / 阴影 / 材质策略），因此在同一基线下与 R3F 对照件可做逐像素截图 diff。
+Canvas 内（同一相机 / 灯光 / 阴影 / 材质策略），因此在同一基线下与 R3F 对照件可做逐像素截图 diff；
+全部 17 组替换完成后，批 8 移除叠加层并把同一棵命令式树挂进主场景。
 
 - **构件清单** `src/building/scene/pieces.ts`：17 组构件按依赖顺序编号（台明 10 → 踏跺 20 → 柱网 30 →
   额枋 40 / 雀替 50 / 霸王拳 55 → 梁架 60 / 上层梁架 65 → 斗栱 70 / 平坐 75 → 檩 80 → 椽 90 →
@@ -288,7 +289,7 @@ Canvas 内（同一相机 / 灯光 / 阴影 / 材质策略），因此在同一�
 5. **组合模式踏跺**：不能逐点拾取踏跺设置 custom；通过 `step_side` 下拉批量选择，custom 表按柱网 / 分布自动裁剪越界项。`tile_scale` 等不在 `COMBO_SAFE_KEYS` 的字段不会联动到子实例（各实例保留自身实测值）。
 6. **素模模式**：原 building-main 独立的 `ClayMode` 不再直接作用于古建；古建的素模 / 幽灵 / 隐藏 / 正常统一由 `materialPolicy` 决定（显示开关只切材质与可见性，不改参数、不触发历史）。
 7. **派生只读量**：`dg_height / dg_extend / tile_width / tile_width_real / tile_length` 由源字段（`dg_style / DK / dg_scale / tile_scale`）预乘得到，面板只读并随源字段刷新；读档 `normalizeBData` 不做强制重算，保留存档值（旧档若派生量与源字段不一致以存档为准，改一次源字段后归一）。
-8. **资产依赖**：古建渲染所需贴图 / .glb 资产位于 `public/building/`（由 `npm run assets:building` 从 building-main 同步）；若资产缺失叠加层只保留几何 / 占位，不阻断编辑器其它功能。
+8. **资产依赖**：古建渲染所需贴图 / .glb 资产位于 `public/building/`（由 `npm run assets:building` 从 building-main 同步）；若资产缺失古建只保留程序化几何 / 占位，不阻断编辑器其它功能。
 
 ### building-main golden / diff 基线
 
@@ -324,7 +325,7 @@ Canvas 内（同一相机 / 灯光 / 阴影 / 材质策略），因此在同一�
 | UI         | `ui/ui.test.tsx`、`ui/entityActions.test.ts`                                          | jsdom 挂载全部面板、漫游 HUD、预览隐藏、视图切换、右键动作                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | E2E        | `e2e/editor.spec.ts`                                                                  | 真实 Edge + WebGL：建墙 → 开窗 → 撤销 / 重做 → 导出 JSON；右键旋转 / 中键平移 / 滚轮缩放 / 左键不转相机；建墙悬停网格点阵 / 预览折线 / 实时长度标签；分屏右侧 2D 中键平移 / 滚轮缩放且不影响左侧 3D                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | 古建参数   | `building/params.test.ts`                                                             | 71 字段默认值深拷贝 / 预设解析；`patchBuildingParams` 斗栱 / 瓦作派生回写、柱网回写、廊双向同步、踏跺重建 / 裁剪、收山夹取、三元组校验；`propagateComboPatch` 白名单联动与各实例独立重算                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| 相机同步   | `building/cameraSync.test.ts`                                                         | 透视 / 正交源矩阵完整复制、关闭目标自动更新并锁住投影重算；未挂载时返回 false 且不篡改目标相机                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| 帧回调     | `scene/SceneManager.frameCallback.test.ts`                                            | `setFrameCallback` 多订阅槽按 key 注册 / 清除、回调中注销自身、默认 `app` 槽不受干扰、dispose 清空                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | 古建材质   | `building/materialPolicy.test.ts`                                                     | 楼层显示模式与 `buildingDisplayAt` 全组合一致；幽灵化幂等 / 还原 / 阴影开关；正常→素模→幽灵→隐藏切换与材质克隆；导出材质归一且不改场景材质                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | 古建导出   | `building/exportBuilding.test.ts`                                                     | 无场景 / 无根返回 null；克隆主场景 + 古建根（强制可见、材质归一、去内部标记）；导出结束释放克隆材质；导出器报错透传且仍释放；未就绪抛错                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | 古建持久化 | `building/persistence.test.ts`                                                        | 71 字段全部改值后 `serialize → parse → serialize` 往返一致、派生量保留存档值；旧档缺字段 / 非法值逐字段收窄；组合实例柱网过滤；重复序列化字节稳定                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
