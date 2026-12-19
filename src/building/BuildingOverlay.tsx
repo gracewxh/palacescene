@@ -25,8 +25,17 @@ import {
 import {
   disposeBuiltObject,
   BAWANGQUAN_URL,
+  DECOR_TEXTURE_URLS,
+  DOOR_KNOCKER_URL,
+  DOOR_NAIL_URL,
+  DOOR_PIN_URL,
+  PENDENT_FISH_URL,
+  RAILING_PILLAR_URL,
+  RAILING_VASE_URL,
+  WALL_EAVE_URL,
   CORNERBEAM_S_URL,
   CORNERBEAM_URL,
+  type DecorAssets,
   DG_BOARD_S_URL,
   DG_BOARD_URL,
   DG_TIAOYAN_URL,
@@ -51,6 +60,7 @@ import { useStageAssets, useStageTextures } from './scene/assets';
 import { useSceneFrame } from './useSceneFrame';
 import { useBuildingMaterialPolicy } from './useBuildingMaterialPolicy';
 import { applyLevelVisibility } from '../scene/levelVisibility';
+import { useEditorStore } from '../store/useEditorStore';
 
 /** 固定 URL + 当前所有古建（含组合实例）的斗栱模板 URL，去重 */
 function assetUrlsOf(buildings: readonly BuildingRec[]): string[] {
@@ -95,6 +105,7 @@ function assetsFrom(
   map: ReadonlyMap<string, Object3D | null>,
   fangTextures: readonly Texture[] | null,
   shanhuaTextures: readonly Texture[] | null,
+  decorTextures: readonly Texture[] | null,
 ): BuildingRootAssets {
   const get = (url: string) => map.get(url) ?? null;
   return {
@@ -121,6 +132,19 @@ function assetsFrom(
     fangTextures,
     shanhuaTextures,
     dgTemplates: Object.fromEntries(map),
+    decorAssets: {
+      doorKnocker: get(DOOR_KNOCKER_URL),
+      doorNail: get(DOOR_NAIL_URL),
+      doorPin: get(DOOR_PIN_URL),
+      railingPillar: get(RAILING_PILLAR_URL),
+      railingVase: get(RAILING_VASE_URL),
+      wallEave: get(WALL_EAVE_URL),
+      pendentFish: get(PENDENT_FISH_URL),
+      textures:
+        decorTextures === null
+          ? null
+          : new Map(DECOR_TEXTURE_URLS.map((url, i) => [url, decorTextures[i] ?? null])),
+    } as DecorAssets,
   };
 }
 
@@ -137,7 +161,9 @@ interface MountedRoots {
   lastAssets: ReadonlyMap<string, Object3D | null> | null;
   lastFang: readonly Texture[] | null;
   lastShanhua: readonly Texture[] | null;
+  lastDecor: readonly Texture[] | null;
   lastResolution: readonly [number, number] | null;
+  lastPick: boolean;
 }
 
 /**
@@ -148,7 +174,10 @@ export function BuildingOverlay({ buildings }: BuildingOverlayProps): JSX.Elemen
   const assets = useStageAssets(urls);
   const fangTextures = useStageTextures(FANG_TEX_URLS);
   const shanhuaTextures = useStageTextures(SHANHUA_TEX_URLS);
+  const decorTextures = useStageTextures(DECOR_TEXTURE_URLS);
   const resolution = useStageResolution();
+  /** 装修工具激活时才给柱身打拾取标记，平时保持静态合批 */
+  const pickEnabled = useEditorStore((state) => state.tool === 'building_decor');
 
   const mounted = useRef<MountedRoots>({
     scene: null,
@@ -158,7 +187,9 @@ export function BuildingOverlay({ buildings }: BuildingOverlayProps): JSX.Elemen
     lastAssets: null,
     lastFang: null,
     lastShanhua: null,
+    lastDecor: null,
     lastResolution: null,
+    lastPick: false,
   });
 
   // 每帧同步：等 SceneManager mount 完成 + 资产就绪后一次性建根；签名未变零开销。
@@ -186,7 +217,9 @@ export function BuildingOverlay({ buildings }: BuildingOverlayProps): JSX.Elemen
         state.lastAssets === assets &&
         state.lastFang === fangTextures &&
         state.lastShanhua === shanhuaTextures &&
-        state.lastResolution === resolution)
+        state.lastDecor === decorTextures &&
+        state.lastResolution === resolution &&
+        state.lastPick === pickEnabled)
     ) {
       return;
     }
@@ -200,9 +233,9 @@ export function BuildingOverlay({ buildings }: BuildingOverlayProps): JSX.Elemen
     state.roots.clear();
 
     if (assets !== null) {
-      const snapshot = assetsFrom(assets, fangTextures, shanhuaTextures);
+      const snapshot = assetsFrom(assets, fangTextures, shanhuaTextures, decorTextures);
       for (const rec of buildings) {
-        const root = buildBuildingRoot({ rec, assets: snapshot, resolution });
+        const root = buildBuildingRoot({ rec, assets: snapshot, resolution, pickEnabled });
         scene.add(root);
         buildingStageRegistry.registerRoot(rec.id, root);
         state.roots.set(rec.id, { rec, root });
@@ -214,7 +247,9 @@ export function BuildingOverlay({ buildings }: BuildingOverlayProps): JSX.Elemen
     state.lastAssets = assets;
     state.lastFang = fangTextures;
     state.lastShanhua = shanhuaTextures;
+    state.lastDecor = decorTextures;
     state.lastResolution = resolution;
+    state.lastPick = pickEnabled;
   });
 
   useBuildingMaterialPolicy();

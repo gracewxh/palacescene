@@ -9,8 +9,10 @@
  * 所以这里 location / rotationY 直接作为外层 group 的 position / rotation.y。
  */
 import type { BData, BuildingInstance, ComboPreset } from './core/spec';
+import type { DecorItem } from './decor';
 
 export type { BData, BuildingInstance, ComboPreset };
+export type { DecorItem } from './decor';
 
 export interface BuildingRec {
   /** 场景实体 id（数字，与 Selection.id 同口径；随存档保留，撤销后不变以免 React 重挂） */
@@ -32,6 +34,11 @@ export interface BuildingRec {
   rotationY: number;
   /** 所属楼层（Level.id）：用于楼层可见性 / 幽灵态与拾取过滤 */
   level: number;
+  /**
+   * 按开间摆放的装修列表（ACA「装修属性」）。每条含类型 / 柱对 ID / ACA 参数，
+   * 与 b 分开存放，避免破坏 BData 的 75 字段 golden 对账。
+   */
+  decorations: DecorItem[];
 }
 
 /** 新建古建的可选初始值（未给的字段取默认） */
@@ -43,6 +50,7 @@ export interface BuildingInput {
   location?: [number, number, number];
   rotationY?: number;
   level?: number;
+  decorations?: DecorItem[];
 }
 
 /** 古建位置 / 名称 / 楼层等非参数字段的补丁 */

@@ -47,6 +47,7 @@ function makeRec(id: number, level: number): BuildingRec {
     location: [id * 10, 0, 0],
     rotationY: 0,
     level,
+    decorations: [],
   };
 }
 

@@ -33,6 +33,11 @@ export interface QuetiBuildInput {
   netY?: readonly number[];
   /** queti.glb 资产场景；未就绪传 null */
   scene?: Object3D | null;
+  /**
+   * 与装修互斥的开间（ACA：除栏杆 / 坐凳外，做装修的开间不再做雀替）。
+   * 缺省为空集，保持既有几何不变。
+   */
+  excludeBayIds?: ReadonlySet<string>;
 }
 
 /** 雀替三档节点（不存在 / 未就绪返回空对象） */
@@ -49,7 +54,7 @@ export function quetiTemplates(scene: Object3D): Partial<Record<QuetiItem['varia
 }
 
 /** 构建雀替：根 group 下每个变体一个合批子 group */
-export function buildQueti({ b, netX, netY, scene }: QuetiBuildInput): Group {
+export function buildQueti({ b, netX, netY, scene, excludeBayIds }: QuetiBuildInput): Group {
   const root = new Group();
   root.name = 'queti';
   if (!scene) return root;
@@ -57,7 +62,11 @@ export function buildQueti({ b, netX, netY, scene }: QuetiBuildInput): Group {
   const grid = getFloorGrid(b);
   const xs = netX !== undefined ? [...netX] : grid.netX;
   const ys = netY !== undefined ? [...netY] : grid.netY;
-  const items = getQuetiData(b, xs, ys);
+  const all = getQuetiData(b, xs, ys);
+  const items =
+    excludeBayIds === undefined || excludeBayIds.size === 0
+      ? all
+      : all.filter((it) => !excludeBayIds.has(it.fangID));
   if (items.length === 0) return root;
 
   const tpl = quetiTemplates(scene);

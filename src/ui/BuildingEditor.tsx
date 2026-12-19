@@ -18,6 +18,16 @@
 import { memo, useState, type ReactNode } from 'react';
 import { COMBO_PRESETS, shoushanLimit, type BData } from '../building/core/spec';
 import { presetLabel } from '../building/params';
+import {
+  DECOR_LABELS,
+  DECOR_PARAM_LIMITS,
+  DECOR_TYPES,
+  patchDecorItem,
+  removeDecorItem,
+  type DecorItem,
+  type DecorType,
+  type DecorParams,
+} from '../building/decor';
 import type { BuildingMetaPatch, BuildingParamsPatch, BuildingRec } from '../building/types';
 import { pushHistory, scheduleCommit } from '../history/historyStore';
 import { useSceneStore } from '../scene/sceneStore';
@@ -83,6 +93,45 @@ function Row({
       <label>{label}</label>
       {children}
     </div>
+  );
+}
+
+/** 装修参数滑块（读数沿用 Inspector 的 row / val 语言） */
+function DecorNumberRow({
+  label,
+  fieldKey,
+  value,
+  min,
+  max,
+  step,
+  unit,
+  onPatch,
+}: {
+  label: string;
+  fieldKey: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  unit?: string;
+  onPatch: (value: number) => void;
+}): JSX.Element {
+  return (
+    <Row label={label} fieldKey={fieldKey}>
+      <input
+        type="range"
+        aria-label={label}
+        min={min}
+        max={max}
+        step={step}
+        value={Math.min(max, Math.max(min, value))}
+        onChange={(event) => onPatch(Number(event.target.value))}
+      />
+      <span className={inspector.val}>
+        {value.toFixed(step < 1 ? 2 : 0)}
+        {unit ?? ''}
+      </span>
+    </Row>
   );
 }
 
@@ -410,6 +459,8 @@ export const BuildingEditor = memo(function BuildingEditor({
 }: BuildingEditorProps): JSX.Element {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const levels = useEditorStore((state) => state.levels);
+  const decorType = useEditorStore((state) => state.decorType);
+  const selectedDecorId = useEditorStore((state) => state.selectedDecorId);
   const combo = rec.instances !== null && rec.instances.length > 1;
   const b = rec.b;
 
@@ -433,6 +484,16 @@ export const BuildingEditor = memo(function BuildingEditor({
     if (presetId === rec.presetId) return;
     if (!useSceneStore.getState().setBuildingPreset(rec.id, presetId)) return;
     pushHistory(HISTORY_LABEL);
+  };
+
+  const applyDecor = (next: DecorItem[], immediate: boolean): void => {
+    if (!useSceneStore.getState().setBuildingDecorations(rec.id, next)) return;
+    if (immediate) pushHistory('修改古建装修');
+    else scheduleCommit('修改古建装修', SCHEDULE_DELAY);
+  };
+
+  const patchDecor = (id: string, patch: Partial<DecorParams>, immediate = false): void => {
+    applyDecor(patchDecorItem(rec.decorations, id, patch), immediate);
   };
 
   const setLocationAxis = (axis: 0 | 1 | 2, value: number): void => {
@@ -551,6 +612,202 @@ export const BuildingEditor = memo(function BuildingEditor({
     </Row>
   );
 
+  const renderDecor = (): ReactNode => {
+    const isCollapsed = collapsed.decor === true;
+    const selected = rec.decorations.find((it) => it.id === selectedDecorId) ?? null;
+    const p = selected?.params ?? null;
+    const hasDoor = selected !== null && !['wall', 'railing', 'bench'].includes(selected.type);
+    const hasGeshan =
+      selected !== null && ['geshan', 'window', 'flipwindow'].includes(selected.type);
+    const hasRail = selected !== null && (selected.type === 'railing' || selected.type === 'bench');
+
+    return (
+      <section className={styles.group} data-building-group="decor">
+        <button
+          type="button"
+          className={styles.groupHead}
+          aria-expanded={!isCollapsed}
+          aria-label={`${isCollapsed ? '展开' : '折叠'}装修属性`}
+          onClick={() => toggleGroup('decor')}
+        >
+          <span>装修属性（ACA）</span>
+          <span className={`${styles.chev} ${isCollapsed ? styles.chevCollapsed : ''}`}>⌄</span>
+        </button>
+        {!isCollapsed && (
+          <div className={styles.groupBody}>
+            <Row label="类型" fieldKey="decorType">
+              <select
+                className={inspector.full}
+                aria-label="装修类型"
+                value={decorType}
+                onChange={(event) => {
+                  const type = event.target.value as DecorType;
+                  useEditorStore.getState().setDecorType(type);
+                }}
+              >
+                {DECOR_TYPES.map((type) => (
+                  <option key={type} value={type}>
+                    {DECOR_LABELS[type]}
+                  </option>
+                ))}
+              </select>
+            </Row>
+            <div className={inspector.actions}>
+              <button
+                type="button"
+                onClick={() => useEditorStore.getState().setTool('building_decor')}
+              >
+                拾取开间添加
+              </button>
+            </div>
+            <div className={styles.comboNote}>
+              激活后点一根额枋，或依次点两根相邻柱子；点已有装修可在这里改参数。
+            </div>
+            {rec.decorations.length === 0 && <div className={styles.comboNote}>暂无装修</div>}
+            {rec.decorations.map((item) => (
+              <Row
+                key={item.id}
+                label={DECOR_LABELS[item.type]}
+                fieldKey={item.id}
+                title={item.bayId}
+              >
+                <button
+                  type="button"
+                  aria-label={`选中装修 ${item.id}`}
+                  onClick={() => useEditorStore.getState().setSelectedDecor(item.id)}
+                >
+                  {item.bayId}
+                </button>
+                <button
+                  type="button"
+                  className={inspector.danger}
+                  aria-label={`删除装修 ${item.id}`}
+                  onClick={() => {
+                    if (selectedDecorId === item.id)
+                      useEditorStore.getState().setSelectedDecor(null);
+                    applyDecor(removeDecorItem(rec.decorations, item.id), true);
+                  }}
+                >
+                  删除
+                </button>
+              </Row>
+            ))}
+            {selected !== null && p !== null && (
+              <div data-decor-params={selected.id}>
+                <DecorNumberRow
+                  label="走马板"
+                  fieldKey="decor.wall_span"
+                  value={p.wall_span}
+                  min={DECOR_PARAM_LIMITS.wall_span.min}
+                  max={DECOR_PARAM_LIMITS.wall_span.max}
+                  step={0.05}
+                  unit=" m"
+                  onPatch={(value) => patchDecor(selected.id, { wall_span: value })}
+                />
+                {selected.type === 'wall' && (
+                  <Row label="墙体折角" fieldKey="decor.wall_bevel">
+                    <select
+                      className={inspector.full}
+                      aria-label="墙体折角"
+                      value={String(p.wall_bevel)}
+                      onChange={(event) =>
+                        patchDecor(
+                          selected.id,
+                          { wall_bevel: Number(event.target.value) as DecorParams['wall_bevel'] },
+                          true,
+                        )
+                      }
+                    >
+                      <option value="0">两侧折角</option>
+                      <option value="1">左侧折角</option>
+                      <option value="2">右侧折角</option>
+                      <option value="3">不做折角</option>
+                    </select>
+                  </Row>
+                )}
+                {hasDoor && (
+                  <>
+                    <DecorNumberRow
+                      label="门口宽比"
+                      fieldKey="decor.doorFrame_width_per"
+                      value={p.doorFrame_width_per}
+                      min={0.1}
+                      max={1}
+                      step={0.01}
+                      onPatch={(value) => patchDecor(selected.id, { doorFrame_width_per: value })}
+                    />
+                    <DecorNumberRow
+                      label="门口高度"
+                      fieldKey="decor.doorFrame_height"
+                      value={p.doorFrame_height}
+                      min={0.1}
+                      max={DECOR_PARAM_LIMITS.doorFrame_height.max}
+                      step={0.05}
+                      unit=" m"
+                      onPatch={(value) => patchDecor(selected.id, { doorFrame_height: value })}
+                    />
+                    <DecorNumberRow
+                      label="横披窗高"
+                      fieldKey="decor.topwin_height"
+                      value={p.topwin_height}
+                      min={0}
+                      max={DECOR_PARAM_LIMITS.topwin_height.max}
+                      step={0.05}
+                      unit=" m"
+                      onPatch={(value) => patchDecor(selected.id, { topwin_height: value })}
+                    />
+                    <DecorNumberRow
+                      label={selected.type === 'maindoor' ? '板门数量' : '扇数'}
+                      fieldKey="decor.door_num"
+                      value={p.door_num}
+                      min={2}
+                      max={6}
+                      step={2}
+                      onPatch={(value) => patchDecor(selected.id, { door_num: value }, true)}
+                    />
+                  </>
+                )}
+                {selected.type === 'maindoor' && (
+                  <DecorNumberRow
+                    label="门钉路数"
+                    fieldKey="decor.door_ding_num"
+                    value={p.door_ding_num}
+                    min={0}
+                    max={9}
+                    step={1}
+                    onPatch={(value) => patchDecor(selected.id, { door_ding_num: value }, true)}
+                  />
+                )}
+                {hasGeshan && (
+                  <DecorNumberRow
+                    label="抹头数量"
+                    fieldKey="decor.gap_num"
+                    value={p.gap_num}
+                    min={2}
+                    max={6}
+                    step={1}
+                    onPatch={(value) => patchDecor(selected.id, { gap_num: value }, true)}
+                  />
+                )}
+                {hasRail && (
+                  <DecorNumberRow
+                    label="开口比例"
+                    fieldKey="decor.gap"
+                    value={p.gap}
+                    min={0}
+                    max={0.9}
+                    step={0.05}
+                    onPatch={(value) => patchDecor(selected.id, { gap: value })}
+                  />
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+    );
+  };
+
   return (
     <div data-editor="building">
       <span className={inspector.tag} data-building-tag>
@@ -594,6 +851,7 @@ export const BuildingEditor = memo(function BuildingEditor({
           </section>
         );
       })}
+      {renderDecor()}
       <div className={inspector.actions}>
         <button type="button" className={inspector.danger} onClick={onDelete}>
           删除古建

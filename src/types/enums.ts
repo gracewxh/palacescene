@@ -122,6 +122,7 @@ export const TOOL_NAMES = [
   'walk',
   'measure',
   'building',
+  'building_decor',
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 

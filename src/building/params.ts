@@ -109,6 +109,7 @@ export function cloneBuildingRec(rec: BuildingRec): BuildingRec {
     ...rec,
     b: cloneBData(rec.b),
     instances: rec.instances === null ? null : cloneBuildingInstances(rec.instances),
+    decorations: (rec.decorations ?? []).map((it) => ({ ...it, params: { ...it.params } })),
     location: [rec.location[0], rec.location[1], rec.location[2]],
   };
 }

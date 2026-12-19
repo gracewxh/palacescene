@@ -251,6 +251,93 @@ export function pickEntityAt(ctx: ToolContext, event: ToolPointerEvent): Selecti
   return candidates[0].selection;
 }
 
+/* ---------------------------------------------------------------------------
+ * 古建装修拾取
+ * ------------------------------------------------------------------------- */
+
+export interface BuildingPick {
+  buildingId: number;
+  /** 柱身 / 额枋 / 已放装修 */
+  kind: 'pillar' | 'fang' | 'decor';
+  /** 柱位 ID（`i/j`）/ 额枋 fangID（`i/j#i'/j'`）/ 装修 id */
+  id: string;
+  /** 装修或额枋所属开间 */
+  bayId?: string;
+  /** 组合建筑里的子实例 id */
+  instanceId?: string;
+  point: THREE.Vector3;
+  distance: number;
+}
+
+/** 从命中的子网格沿父链解析古建构件 */
+function buildingPickOf(object: THREE.Object3D): Omit<BuildingPick, 'point' | 'distance'> | null {
+  let current: THREE.Object3D | null = object;
+  let buildingId = -1;
+  let instanceId: string | undefined;
+  let decorId: string | undefined;
+  let bayId: string | undefined;
+  let piece: { kind: 'pillar' | 'fang'; id: string } | null = null;
+  // 先走完整条父链：buildingId 挂在根上，构件 id 挂在子网格 / 柱身组上，
+  // 提前 return 会让 buildingId 还是 -1 而被上层调用方丢弃。
+  while (current) {
+    const data = current.userData as Record<string, unknown>;
+    if (typeof data.buildingId === 'number') buildingId = data.buildingId;
+    if (typeof data.instanceId === 'string' && instanceId === undefined)
+      instanceId = data.instanceId;
+    if (typeof data.decorId === 'string' && decorId === undefined) {
+      decorId = data.decorId;
+      if (typeof data.bayId === 'string') bayId = data.bayId;
+    }
+    if (piece === null && current.name.startsWith('fang.')) {
+      const fangId = current.name.slice(current.name.indexOf('.', 5) + 1);
+      if (fangId.includes('#')) piece = { kind: 'fang', id: fangId };
+    }
+    if (piece === null && current.name.startsWith('pillar.') && data.acaPick === true) {
+      const pillarId = current.name.slice('pillar.'.length);
+      if (pillarId.includes('/')) piece = { kind: 'pillar', id: pillarId };
+    }
+    current = current.parent;
+  }
+  if (decorId !== undefined) {
+    return { buildingId, kind: 'decor', id: decorId, bayId, instanceId };
+  }
+  if (piece !== null) {
+    return {
+      buildingId,
+      kind: piece.kind,
+      id: piece.id,
+      bayId: piece.kind === 'fang' ? piece.id : undefined,
+      instanceId,
+    };
+  }
+  return null;
+}
+
+/** 拾取当前层古建的柱 / 额枋 / 已放装修（按射线距离取最近） */
+export function pickBuildingNodeAt(ctx: ToolContext, event: ToolPointerEvent): BuildingPick | null {
+  const raycaster = raycasterFromEvent(ctx, event);
+  if (!raycaster) return null;
+  const level = useEditorStore.getState().level;
+  const store = useSceneStore.getState();
+  const roots: THREE.Object3D[] = [];
+  for (const rec of store.buildings) {
+    if (rec.level !== level) continue;
+    const root = buildingStageRegistry.getRoot(rec.id);
+    if (root === null || !root.visible) continue;
+    root.updateWorldMatrix(true, true);
+    roots.push(root);
+  }
+  if (roots.length === 0) return null;
+  ctx.scene.updateMatrixWorld(true);
+  const hits = raycaster.intersectObjects(roots, true);
+  for (const hit of hits) {
+    const pick = buildingPickOf(hit.object);
+    if (pick === null || pick.buildingId < 0) continue;
+    return { ...pick, point: hit.point.clone(), distance: hit.distance };
+  }
+  return null;
+}
+
 /** 涂刷拾取：只打当前层的墙面与楼板（忽略门窗等小件，命中墙面即可上色） */
 export function pickPaintTargetAt(ctx: ToolContext, event: ToolPointerEvent): Selection | null {
   const raycaster = raycasterFromEvent(ctx, event);

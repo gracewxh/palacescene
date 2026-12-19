@@ -14,6 +14,7 @@ import {
   type BuildingInstance,
 } from '../../core/spec';
 import type { BuildingRec } from '../../types';
+import { makeDecorItem } from '../../decor';
 import {
   buildBuildingRoot,
   BUILDING_ROOT_ASSET_URLS,
@@ -35,6 +36,7 @@ function makeRec(
     location: [3, 0, -2],
     rotationY: 0.5,
     level: 1,
+    decorations: [],
     ...overrides,
   };
 }
@@ -116,6 +118,31 @@ describe('buildBuildingRoot（整栋总装）', () => {
     const names = namesOf(root);
     expect(names.some((n) => n.startsWith('pingzuo'))).toBe(true);
     expect(names.some((n) => n.startsWith('tile'))).toBe(false);
+  });
+
+  it('装修按开间挂进整栋总装，台明面之上', () => {
+    const bay = '1/0#2/0';
+    const rec = makeRec({}, null, {
+      decorations: [makeDecorItem('geshan', bay)],
+      location: [0, 0, 0],
+      rotationY: 0,
+    });
+    const root = buildBuildingRoot({ rec });
+    root.updateMatrixWorld(true);
+    const decor = root.getObjectByName(`decor.geshan.${bay}`);
+    expect(decor).toBeDefined();
+    expect(decor?.userData.bayId).toBe(bay);
+    const world = new Vector3();
+    decor!.getWorldPosition(world);
+    expect(world.y).toBeCloseTo(rec.b.platform_height, 5);
+  });
+
+  it('关掉装修开关时整栋不挂装修层', () => {
+    const rec = makeRec({ is_showWalls: false }, null, {
+      decorations: [makeDecorItem('wall', '1/0#2/0')],
+    });
+    const names = namesOf(buildBuildingRoot({ rec }));
+    expect(names.some((n) => n.startsWith('decor.'))).toBe(false);
   });
 
   it('combo_octagon 走八角亭独立构建（出连檐 / 望板）', () => {

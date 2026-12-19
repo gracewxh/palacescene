@@ -69,6 +69,20 @@ export {
 export type { EfangAssets, EfangBuildInput, JinfangBuildInput } from './efang';
 export { buildQueti, quetiTemplates, QUETI_URL } from './queti';
 export type { QuetiBuildInput } from './queti';
+/* ACA 装修层 */
+export {
+  buildDecorations,
+  DECOR_ASSET_URLS,
+  DECOR_TEXTURE_URLS,
+  DOOR_KNOCKER_URL,
+  DOOR_NAIL_URL,
+  DOOR_PIN_URL,
+  PENDENT_FISH_URL,
+  RAILING_PILLAR_URL,
+  RAILING_VASE_URL,
+  WALL_EAVE_URL,
+} from './decor';
+export type { DecorAssets, DecorBuildInput, DecorTexKey } from './decor';
 export { buildBawangquan, BAWANGQUAN_ASSET_DIM, BAWANGQUAN_URL } from './bawangquan';
 export type { BawangquanBuildInput } from './bawangquan';
 export { buildBeams, BEAM_COLOR, TIE_COLOR } from './beams';

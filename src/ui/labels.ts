@@ -174,6 +174,12 @@ export const BUILD_TOOL_ITEMS: readonly CategoryToolItem[] = [
     en: 'Building',
     title: '放置古建（点击地面，右侧 Inspector 调参数）',
   },
+  {
+    tool: 'building_decor',
+    label: '古建装修',
+    en: 'Decor',
+    title: '古建装修：点一根额枋或依次点两根相邻柱子，添加门 / 窗 / 墙 / 栏杆',
+  },
 ];
 
 export const NATURE_TOOL_ITEMS: readonly CategoryToolItem[] = [

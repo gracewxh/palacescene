@@ -9,6 +9,7 @@
  *   缺失必要坐标）抛出 SceneFormatError。
  */
 import { normalizeBData } from '../building/core/spec';
+import { normalizeDecorList } from '../building/decor';
 import type { BuildingInstance, BuildingRec } from '../building/types';
 import type {
   CityScene,
@@ -569,6 +570,7 @@ function buildingValue(
     location: tripleNumber(r.location, [0, 0, 0]),
     rotationY: finiteNumber(r.rotationY, 0),
     level: positiveInt(r.level, 1),
+    decorations: normalizeDecorList(r.decorations),
   };
 }
 

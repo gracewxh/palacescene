@@ -26,6 +26,7 @@ import {
   shoushanLimit,
   type BData,
 } from '../building/core/spec';
+import { makeDecorItem } from '../building/decor';
 import { createSceneHistoryAdapter, useSceneStore } from '../scene/sceneStore';
 import { createEmptyScene } from '../serializer/serializer';
 import { useEditorStore } from '../store/useEditorStore';
@@ -147,6 +148,38 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe('装修属性面板（ACA）', () => {
+  it('选类型 / 进入拾取工具 / 改参数 / 删除并撤销恢复', () => {
+    const item = makeDecorItem('geshan', '1/0#2/0');
+    act(() => {
+      useSceneStore.getState().setBuildingDecorations(buildingId, [item]);
+      useEditorStore.getState().setSelectedDecor(item.id);
+    });
+    const container = mountInspector();
+
+    // 类型下拉写入工具选项；按钮切换到拾取工具
+    setSelectValue(query<HTMLSelectElement>(container, '[aria-label="装修类型"]'), 'railing');
+    expect(useEditorStore.getState().decorType).toBe('railing');
+    const pickButton = Array.from(container.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('拾取开间添加'),
+    );
+    expect(pickButton).toBeTruthy();
+    clickElement(pickButton!);
+    expect(useEditorStore.getState().tool).toBe('building_decor');
+
+    // 选中条的参数控件回显并写回 store
+    expect(rowOf(container, 'decor.gap_num').querySelector('input')).toBeTruthy();
+    setInputValue(rowOf(container, 'decor.gap_num').querySelector('input')!, '6');
+    expect(currentRec(buildingId).decorations[0].params.gap_num).toBe(6);
+
+    // 删除 → 撤销恢复
+    clickElement(query(container, `[aria-label="删除装修 ${item.id}"]`));
+    expect(currentRec(buildingId).decorations).toHaveLength(0);
+    undo();
+    expect(currentRec(buildingId).decorations).toHaveLength(1);
+  });
+});
+
 describe('古建 Inspector 面板渲染覆盖', () => {
   it('71 个字段全部出现，控件类型匹配，7 个只读字段只有展示值', () => {
     const container = mountInspector();
@@ -164,8 +197,12 @@ describe('古建 Inspector 面板渲染覆盖', () => {
       const section = query<HTMLElement>(container, `[data-building-group="${group.id}"]`);
       expect(section.textContent).toContain(group.title);
     }
+    // 额外一组是按开间摆放的「装修属性（ACA）」
     expect(container.querySelectorAll('[data-building-group]')).toHaveLength(
-      BUILDING_GROUPS.length,
+      BUILDING_GROUPS.length + 1,
+    );
+    expect(query<HTMLElement>(container, '[data-building-group="decor"]').textContent).toContain(
+      '装修属性',
     );
 
     for (const group of BUILDING_GROUPS) {

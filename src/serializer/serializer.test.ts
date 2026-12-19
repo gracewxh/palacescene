@@ -219,6 +219,7 @@ function makeSampleScene(): SceneData {
         location: [3, 0, -2],
         rotationY: 0.5,
         level: 1,
+        decorations: [],
       },
       {
         id: 3,
@@ -240,6 +241,7 @@ function makeSampleScene(): SceneData {
         location: [-4, 0.2, 6],
         rotationY: 1.25,
         level: 2,
+        decorations: [],
       },
     ],
   };

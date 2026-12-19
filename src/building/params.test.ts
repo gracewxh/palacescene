@@ -57,6 +57,7 @@ function makeRec(): BuildingRec {
     location: [1, 0, 2],
     rotationY: 0.5,
     level: 1,
+    decorations: [],
   };
 }
 

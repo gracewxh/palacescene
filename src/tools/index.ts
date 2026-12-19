@@ -18,6 +18,7 @@ import { ItemTool } from './ItemTool';
 import { PaintTool } from './PaintTool';
 import { MeasureTool } from './MeasureTool';
 import { BuildingTool } from './BuildingTool';
+import { BuildingDecorTool } from './BuildingDecorTool';
 
 export { ToolManager } from './ToolManager';
 export type { ToolManagerOptions } from './ToolManager';
@@ -41,6 +42,8 @@ export { ItemTool } from './ItemTool';
 export { PaintTool } from './PaintTool';
 export { MeasureTool } from './MeasureTool';
 export { BuildingTool } from './BuildingTool';
+export { BuildingDecorTool } from './BuildingDecorTool';
+export type { BuildingPick } from './raycast';
 export { snapPoint, collectSnapRefs, SNAP_SIZE, SNAP_REF_DIST, SNAP_ANGLE_STEP } from './snap';
 export {
   PAINT_PRESETS,
@@ -74,5 +77,6 @@ export function createDefaultTools(): Tool[] {
     new PaintTool(),
     new MeasureTool(),
     new BuildingTool(),
+    new BuildingDecorTool(),
   ];
 }

@@ -103,6 +103,8 @@ import {
   propagateComboPatch,
   resolvePresetState,
 } from '../building/params';
+import { normalizeDecorList } from '../building/decor';
+import type { DecorItem } from '../building/types';
 import type {
   BuildingInput,
   BuildingMetaPatch,
@@ -514,6 +516,8 @@ export interface SceneState {
   updateBuildingParams: (id: number, patch: BuildingParamsPatch) => boolean;
   /** 改名称 / 位置 / 朝向 / 楼层（不触碰参数） */
   updateBuilding: (id: number, patch: BuildingMetaPatch) => boolean;
+  /** 整组替换按开间摆放的装修列表（调用方用 decor.ts 的纯函数产出；自动进历史 / 存档） */
+  setBuildingDecorations: (id: number, decorations: DecorItem[]) => boolean;
   /** 套用预设：整组替换 params + instances（组合预设带子实例，单体形式为 null） */
   setBuildingPreset: (id: number, presetId: string) => boolean;
   /** 删除古建（deleteEntity 的 building 分支复用） */
@@ -3373,6 +3377,7 @@ export const useSceneStore = create<SceneState>()((set, get) => {
         : [0, 0, 0],
       rotationY: input.rotationY ?? 0,
       level: input.level ?? normalizeLevel(useEditorStore.getState().level),
+      decorations: input.decorations ? normalizeDecorList(input.decorations) : [],
     };
     set({ buildings: [...get().buildings, rec] });
     return rec;
@@ -3412,6 +3417,18 @@ export const useSceneStore = create<SceneState>()((set, get) => {
       next.level = normalizeLevel(Math.round(patch.level));
     }
     set({ buildings: get().buildings.map((item) => (item.id === id ? next : item)) });
+    return true;
+  };
+
+  const setBuildingDecorationsImpl = (id: number, decorations: DecorItem[]): boolean => {
+    const rec = get().buildings.find((item) => item.id === id);
+    if (!rec) return false;
+    const next = normalizeDecorList(decorations);
+    set({
+      buildings: get().buildings.map((item) =>
+        item.id === id ? { ...item, decorations: next } : item,
+      ),
+    });
     return true;
   };
 
@@ -3529,6 +3546,7 @@ export const useSceneStore = create<SceneState>()((set, get) => {
     addBuilding: addBuildingImpl,
     updateBuildingParams: updateBuildingParamsImpl,
     updateBuilding: updateBuildingImpl,
+    setBuildingDecorations: setBuildingDecorationsImpl,
     setBuildingPreset: setBuildingPresetImpl,
     deleteBuilding: deleteBuildingImpl,
 

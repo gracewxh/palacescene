@@ -27,6 +27,7 @@
  */
 
 export * from './balcony';
+export * from './decorLayout';
 export * from './octagon';
 export * from './bdata';
 export * from './combo';

@@ -333,9 +333,10 @@ describe('ToolManager：统一分发与生命周期', () => {
         'paint',
         'measure',
         'building',
+        'building_decor',
       ]),
     );
-    expect(ids).toHaveLength(18);
+    expect(ids).toHaveLength(19);
     expect(manager.hasTool('walk')).toBe(false);
   });
 

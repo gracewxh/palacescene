@@ -22,7 +22,9 @@ import {
   type ClipRegion,
   type DgMask,
 } from '../../core/spec';
-import type { BuildingRec } from '../../types';
+import type { BuildingRec, DecorItem } from '../../types';
+import { decorBlocksQueti } from '../../decor';
+import { buildDecorations, DECOR_ASSET_URLS, type DecorAssets } from './decor';
 import { up } from '../geom';
 import { instanceQuaternion } from '../instance';
 import { buildBawangquan, BAWANGQUAN_URL } from './bawangquan';
@@ -96,6 +98,8 @@ export interface BuildingRootAssets {
   cornerbeamS?: Object3D | null;
   shanhuaTextures?: readonly Texture[] | null;
   tile?: Object3D | null;
+  /** ACA 装修附件 GLB + 贴图（未就绪时按纯色盒体回退） */
+  decorAssets?: DecorAssets;
 }
 
 export interface BuildBuildingRootInput {
@@ -104,6 +108,8 @@ export interface BuildBuildingRootInput {
   assets?: BuildingRootAssets;
   /** 画布 CSS 尺寸：定位线 LineMaterial.resolution 与 R3F `size` 同口径 */
   resolution?: readonly [number, number];
+  /** 装修工具激活时给柱身打拾取标记（合批会跳过这些组，平时关闭以免掉性能） */
+  pickEnabled?: boolean;
 }
 
 /**
@@ -117,8 +123,14 @@ function buildInstance(
   order: number,
   assets: BuildingRootAssets,
   resolution: readonly [number, number],
+  decorations: readonly DecorItem[],
+  pickEnabled: boolean,
 ): Group {
   const b = inst.b;
+  const myDecor = decorations.filter((it) => it.instanceId === inst.id);
+  const quetiExcluded = new Set(
+    myDecor.filter((it) => decorBlocksQueti(it.type)).map((it) => it.bayId),
+  );
   const q = instanceQuaternion(inst.rotation);
   const isTerrace = b.combo_type === 'combo_terrace';
   const isPingzuo = b.roof_style === 9;
@@ -139,6 +151,7 @@ function buildInstance(
   const instRoot = new Group();
   instRoot.position.set(...up(...inst.location));
   instRoot.quaternion.copy(q);
+  instRoot.userData.instanceId = inst.id;
 
   /**
    * 与 `<ClipWrap>` 等价：空 cuts 只做静态合批，union 走裁剪面，混合走 shader。
@@ -174,6 +187,8 @@ function buildInstance(
           b,
           netX: inst.netX,
           netY: inst.netY,
+          // 装修工具激活时才给柱身打 acaPick（会跳过静态合批）
+          onPick: pickEnabled ? () => undefined : undefined,
           assets: {
             base: assets.pillarBase ?? null,
             body: assets.pillarBody ?? null,
@@ -210,7 +225,13 @@ function buildInstance(
       );
       addIf(
         pillars,
-        buildQueti({ b, netX: inst.netX, netY: inst.netY, scene: assets.queti ?? null }),
+        buildQueti({
+          b,
+          netX: inst.netX,
+          netY: inst.netY,
+          scene: assets.queti ?? null,
+          excludeBayIds: quetiExcluded,
+        }),
       );
       addIf(
         pillars,
@@ -222,6 +243,22 @@ function buildInstance(
         }),
       );
       g.add(pillars);
+    }
+    // 装修层：台明面之上、柱网同坐标系；即使柱子隐藏也照常显示
+    if (!isTerrace && myDecor.length > 0) {
+      const decor = new Group();
+      decor.position.y = b.platform_height;
+      addIf(
+        decor,
+        buildDecorations({
+          b,
+          netX: inst.netX,
+          netY: inst.netY,
+          items: myDecor,
+          assets: assets.decorAssets ?? {},
+        }),
+      );
+      if (decor.children.length > 0) g.add(decor);
     }
     if (!isTerrace && showDg) {
       const dougong = new Group();
@@ -334,6 +371,7 @@ export const BUILDING_ROOT_ASSET_URLS: readonly string[] = [
   CORNERBEAM_URL,
   CORNERBEAM_S_URL,
   TILE_ASSET_URL,
+  ...DECOR_ASSET_URLS,
 ];
 
 /** 全部固定贴图 URL（模块级预取用） */
@@ -350,6 +388,7 @@ export function buildBuildingRoot({
   rec,
   assets = {},
   resolution = [1, 1],
+  pickEnabled = false,
 }: BuildBuildingRootInput): Group {
   const root = new Group();
   root.name = `building.${rec.id}`;
@@ -398,7 +437,18 @@ export function buildBuildingRoot({
       );
       return;
     }
-    root.add(buildInstance(inst, splice.cuts[i], splice.dgMasks[i], i, assets, resolution));
+    root.add(
+      buildInstance(
+        inst,
+        splice.cuts[i],
+        splice.dgMasks[i],
+        i,
+        assets,
+        resolution,
+        rec.decorations,
+        pickEnabled,
+      ),
+    );
   });
 
   return root;

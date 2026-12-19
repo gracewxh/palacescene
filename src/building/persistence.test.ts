@@ -66,6 +66,7 @@ describe('古建存档往返', () => {
         location: [3.5, 0.25, -2.75],
         rotationY: 0.75,
         level: 2,
+        decorations: [],
       },
       {
         id: 9,
@@ -76,6 +77,7 @@ describe('古建存档往返', () => {
         location: [-6, 0.5, 4],
         rotationY: -1.25,
         level: 3,
+        decorations: [],
       },
     ];
     const scene = createEmptyScene('古建往返');

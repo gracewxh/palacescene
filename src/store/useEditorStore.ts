@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { DecorType } from '../building/decor';
 import type {
   EditorMode,
   EndStyle,
@@ -201,6 +202,10 @@ export interface EditorState {
   cursor: string;
   // ---- 选择 ----
   selection: Selection | null;
+  /** 古建装修工具当前要添加的类型（Inspector 选择后切换工具） */
+  decorType: DecorType;
+  /** 当前在 Inspector 中展开参数的装修条 id（不是场景 Selection，不进存档） */
+  selectedDecorId: string | null;
   // ---- 测量 ----
   measure: MeasureResult | null;
   // ---- 视图 ----
@@ -224,6 +229,8 @@ export interface EditorState {
   setMeasure: (measure: MeasureResult | null) => void;
   setSelection: (selection: Selection | null) => void;
   clearSelection: () => void;
+  setDecorType: (type: DecorType) => void;
+  setSelectedDecor: (id: string | null) => void;
   setViewMode: (viewMode: ViewMode) => void;
   setLevelDisplayMode: (levelDisplayMode: LevelDisplayMode) => void;
   setEnvHour: (envHour: number) => void;
@@ -254,6 +261,8 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
   hint: '',
   cursor: 'default',
   selection: null,
+  decorType: 'geshan',
+  selectedDecorId: null,
   measure: null,
   viewMode: '3d',
   levelDisplayMode: 'ghost',
@@ -305,6 +314,8 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
   setMeasure: (measure) => set({ measure: measure ? { ...measure } : null }),
   setSelection: (selection) => set({ selection: selection ? { ...selection } : null }),
   clearSelection: () => set({ selection: null }),
+  setDecorType: (decorType) => set({ decorType }),
+  setSelectedDecor: (selectedDecorId) => set({ selectedDecorId }),
   setViewMode: (viewMode) => set({ viewMode }),
   setLevelDisplayMode: (levelDisplayMode) => set({ levelDisplayMode }),
   setEnvHour: (envHour) => set({ envHour: clampEnvHour(envHour) }),
@@ -322,6 +333,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
           }
         : state.toolOptions,
       selection: null,
+      selectedDecorId: null,
       measure: null,
     })),
 }));

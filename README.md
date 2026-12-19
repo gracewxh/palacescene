@@ -167,6 +167,9 @@ pascal-editor/
 - **材质统一策略**：`materialPolicy.ts` 按 隐藏 > 幽灵 > 素模 > 正常 逐根本地化克隆材质并保留 `onBeforeCompile` 自定义；`ghost.ts` 负责透明幽灵态并记录原阴影开关。楼层显示模式（ghost / section / only）、视图材质开关均由编辑器主场景统一驱动；`useBuildingMaterialPolicy` 在主循环按签名兜底新网格 / 异步资产，光照与阴影由 `SceneManager.applyFixedLighting` 提供。
 - **导出模型**：`exportBuilding.ts` 克隆主场景 + 每栋古建根（强制可见、经 `materialForExport` 归一材质并去掉内部标记），合并交给 `glbIO.exportGlbFile`，导出结束在 `finally` 释放克隆材质与子节点。
 - **项目文件**：`BuildingRec.b` 完整保存全部 71 个字段，`.json` 导出不裁剪；读档经 `normalizeBData` 逐字段收窄、派生量保留存档值；`serialize → parse → serialize` 字节一致，撤销 / 重做快照走同一序列化路径。
+- **装修属性（ACA 建筑古韵）**：`BuildingRec.decorations` 单独存放按开间摆放的装修（`decor.ts` 纯函数层，不动 71 字段的 `BData`）。选中古建后在 Inspector「装修属性（ACA）」选择板门 / 直棂窗 / 隔扇门 / 隔扇窗 / 墙体 / 支摘窗 / 栏杆 / 坐凳，点「拾取开间添加」切换到装修工具，再点一根额枋或依次点两根相邻柱子即可落位（柱对 ID 与 `step_list` / `fangID` 同构）；点已有装修可改 ACA 参数 / 删除。数据自动进撤销历史与 `.json` 存档。
+  - **几何严格按 ACA 源码算法**：尺寸链纯函数层 `core/spec/decorAca.ts` 逐行对齐 `const.py` / `buildWall.py` / `buildDoor.py` / `buildBalcony.py`——模数 `pd=6×DK`（与实际柱径分开）、框高扣大额枋/小额枋/垫板、槛框 15 类构件、隔扇二~六抹部件序列、门钉 `N×N` 方阵、墙体六棱下碱与签尖、栏杆固定 0.08 权衡尺分栏；`scene/builders/decor.ts` 只把部件表转几何（盒/六棱柱/门轴圆柱/三棱棂条 + ACA 导出的 GLB 附件与贴图），无手调近似值。ACA 算法的 20 项断言见 `core/spec/decorAca.test.ts`。
+  - 贴图 / 附件 GLB 在 `public/models/decor/`（可用 `scripts/export_decor_assets.py` 从 `acaAssets.blend` 重新导出）。资产库本身只有附件网格与材质载体，门扇/隔扇/槛框等几何是 ACA 运行时程序化生成的，故按源码算法重建而非预制模型。导出脚本会在导出前临时把 Blender 对象的 `location` 归零：这些附件在原 blend 场景中带很大偏移，直接导出会让 GLB 节点带非零 `translation`，加载后附件飞出所在开间。`node scripts/check-decor-aca.mjs` 可做浏览器端视觉校验（依次放置 8 类装修，统计门钉 / 抹头 / 棂心 / 望柱数量并输出装修世界包围盒）。
 
 ### 阶段 2（方案 B：按构件命令式重建，已完成）
 
@@ -277,19 +280,20 @@ Canvas 内（同一相机 / 灯光 / 阴影 / 材质策略），因此在同一�
 - **布光方案（已确认）**：批 8 起**改用编辑器光照**（与主场景统一，古建阴影可落到地面 / 编辑器物体
   与古建互相投影），不再复刻 Stage 独立布光；批 8 切换时按新光照重拍 `screenshots/baseline/building-render.png`。
   批 7 的 `StaticShadow / ShadowFit` 收敛与批 8 的挂载一并按编辑器光照口径调整。
-- **过渡期说明**：柱身 `onPick` 点选回调编辑器当前未传入（`PillarGridNode` 只保留 `acaPick` 标记，
-  未挂 R3F 点击事件）；编辑器内的古建拾取是整栋级（见「已知限制」第 4 条）。
+- **拾取说明**：默认拾取仍是整栋级；「古建装修」工具激活时 `BuildingOverlay` 重新建根并给柱身传
+  `onPick`（打 `acaPick` 标记、临时跳过静态合批），由额枋网格名 `fang.*.<fangID>` 与柱组名
+  `pillar.<id>` 解析开间；退出工具后恢复合批。
 
 ### 已知限制
 
 1. **单渲染上下文**：批 8 起古建挂进编辑器主场景，与编辑器共用 renderer / scene / 相机 / 光照；古建阴影可落到地面、与编辑器物体互相投影（不再有阶段 1 的双 WebGL 上下文与相机同步）。
 2. **漫游无古建碰撞**：`mode === 'walk'` 下古建照常显示（与主场景一致），但尚无古建碰撞 / 贴地交互。
 3. **2D / 分屏视图**：古建随编辑器主场景的正交 / 透视相机一同渲染，无需阶段 1 的相机矩阵复制；分屏左 3D / 右 2D 各自按视口相机显示。
-4. **拾取与放置粒度**：古建拾取为**整栋级**（射线命中根内任意网格后读 `userData.buildingId`，按 `rec.level` 过滤 `root.visible`），不支持子构件级拾取；`BuildingTool` 为最小交互——点地面放置并选中，无 3D 幽灵预览；位置 / 朝向 / 楼层 / 全部参数在 Inspector 修改。
+4. **拾取与放置粒度**：普通选择下古建拾取为**整栋级**（射线命中根内任意网格后读 `userData.buildingId`，按 `rec.level` 过滤 `root.visible`）；「古建装修」工具是唯一的子构件级拾取入口（额枋 / 柱身 / 已放装修），不提供其它构件的逐件选取。`BuildingTool` 为最小交互——点地面放置并选中，无 3D 幽灵预览；位置 / 朝向 / 楼层 / 全部参数在 Inspector 修改。
 5. **组合模式踏跺**：不能逐点拾取踏跺设置 custom；通过 `step_side` 下拉批量选择，custom 表按柱网 / 分布自动裁剪越界项。`tile_scale` 等不在 `COMBO_SAFE_KEYS` 的字段不会联动到子实例（各实例保留自身实测值）。
 6. **素模模式**：原 building-main 独立的 `ClayMode` 不再直接作用于古建；古建的素模 / 幽灵 / 隐藏 / 正常统一由 `materialPolicy` 决定（显示开关只切材质与可见性，不改参数、不触发历史）。
 7. **派生只读量**：`dg_height / dg_extend / tile_width / tile_width_real / tile_length` 由源字段（`dg_style / DK / dg_scale / tile_scale`）预乘得到，面板只读并随源字段刷新；读档 `normalizeBData` 不做强制重算，保留存档值（旧档若派生量与源字段不一致以存档为准，改一次源字段后归一）。
-8. **资产依赖**：古建渲染所需贴图 / .glb 资产位于 `public/building/`（由 `npm run assets:building` 从 building-main 同步）；若资产缺失古建只保留程序化几何 / 占位，不阻断编辑器其它功能。
+8. **资产依赖**：古建渲染所需贴图 / .glb 资产位于 `public/building/`（由 `npm run assets:building` 从 building-main 同步）；装修附件与贴图位于 `public/models/decor/`（由 `scripts/export_decor_assets.py` 从 ACA 的 `acaAssets.blend` 导出）；若资产缺失古建只保留程序化几何 / 占位，不阻断编辑器其它功能。
 
 ### building-main golden / diff 基线
 
