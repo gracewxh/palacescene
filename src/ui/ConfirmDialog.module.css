@@ -1,0 +1,66 @@
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(3px);
+}
+
+.card {
+  width: 320px;
+  padding: 18px;
+  border: 1px solid #333;
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+}
+
+.title {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #f0f0f0;
+}
+
+.message {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: #9a9a9a;
+  word-break: break-word;
+}
+
+.btns {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.btn {
+  height: 28px;
+  padding: 0 14px;
+  border: 1px solid #3a3a3a;
+  border-radius: 6px;
+  background: #262626;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.btn:hover {
+  background: #303030;
+}
+
+.dangerBtn {
+  background: #b3403a;
+  border-color: #b3403a;
+  color: #fff;
+}
+
+.dangerBtn:hover {
+  background: #c94a43;
+  border-color: #c94a43;
+}

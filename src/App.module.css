@@ -1,0 +1,121 @@
+.app {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.stage {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 52px;
+  bottom: 0;
+  overflow: hidden;
+  background: #1b1b1b;
+}
+
+/* 只作用于编辑器主画布（SceneManager 直接挂在 .stage 下的 canvas）；
+   古建叠加层在 [data-building-overlay] 容器内，套自己的尺寸与光标 */
+.stage > canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+}
+
+/* 预览模式：画布铺满全屏（不留导航栏高度），光标改为抓取 */
+.preview .stage {
+  top: 0;
+}
+
+.preview .stage > canvas {
+  cursor: grab;
+}
+
+.preview .stage > canvas:active {
+  cursor: grabbing;
+}
+
+/* 预览模式唯一的出口提示（不是编辑 UI，只是 ESC 说明 + 退出按钮） */
+.previewExit {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 5px 12px;
+  background: rgba(24, 24, 24, 0.86);
+  border: 1px solid #303030;
+  border-radius: 20px;
+  color: #b9b9b9;
+  font-size: 11.5px;
+  backdrop-filter: blur(6px);
+}
+
+.previewExit button {
+  padding: 3px 10px;
+  border-radius: 14px;
+  background: #2a2a2a;
+  color: #e6e6e6;
+  font-size: 11px;
+  box-shadow: inset 0 0 0 1px #3d3d3d;
+}
+
+.previewExit button:hover {
+  background: #333;
+  color: #fff;
+}
+
+/* ---------- 漫游模式 HUD：准星 / 未锁定提示 / 门窗交互提示 ---------- */
+.walkHud {
+  position: absolute;
+  inset: 0;
+  z-index: 35;
+  pointer-events: none;
+}
+
+.crosshair {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.walkTip {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, 40px);
+  padding: 8px 16px;
+  border-radius: var(--radius);
+  background: rgba(24, 24, 24, 0.84);
+  border: 1px solid #333;
+  color: #e6e6e6;
+  font-size: 12px;
+  line-height: 1.8;
+  text-align: center;
+  white-space: nowrap;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+.interactTip {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, 30px);
+  padding: 5px 12px;
+  border-radius: 6px;
+  background: rgba(24, 24, 24, 0.84);
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-size: 12px;
+  white-space: nowrap;
+}

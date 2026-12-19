@@ -1,0 +1,77 @@
+/** 浮层通用样式（楼层 / 检查器 / 城市 / 子面板共用），与 CSS Modules 配合使用 */
+
+.panel {
+  position: absolute;
+  background: rgba(30, 30, 30, 0.95);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(8px);
+  overflow: hidden;
+  z-index: 20;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 8px 10px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  text-transform: uppercase;
+  cursor: pointer;
+  user-select: none;
+  text-align: left;
+}
+
+.head:hover {
+  background: transparent;
+  color: #ddd;
+}
+
+.chev {
+  transition: transform 0.15s;
+  font-size: 10px;
+}
+
+.chevCollapsed {
+  transform: rotate(-90deg);
+}
+
+.body {
+  padding: 0 6px 8px;
+}
+
+/* 子面板（建墙 / 地形 / 地面绘制 / 屋顶）的迷你标题头：可点击折叠 */
+.subHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin: 0 0 6px;
+  padding: 2px 2px;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: #7e7e7e;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+}
+
+.subHead:hover {
+  background: transparent;
+  color: #b5b5b5;
+}
+
+.subHead .chev {
+  font-size: 10px;
+}

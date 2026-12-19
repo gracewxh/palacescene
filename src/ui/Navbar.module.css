@@ -1,0 +1,210 @@
+.navbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  z-index: 60;
+}
+
+.left,
+.right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 6px;
+  color: #fafafa;
+}
+
+.logo:hover {
+  background: #232323;
+}
+
+.logo svg {
+  display: block;
+}
+
+.title {
+  font-size: 13px;
+  font-weight: 500;
+  padding: 5px 8px;
+  border-radius: 6px;
+  outline: none;
+  min-width: 60px;
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 1px solid transparent;
+  cursor: text;
+}
+
+.title:hover {
+  background: #232323;
+}
+
+.title:focus {
+  background: #232323;
+  border-color: #3a3a3a;
+  overflow: visible;
+}
+
+.segmented {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  padding: 2px;
+  background: #1f1f1f;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+
+.seg {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 5px;
+  color: var(--muted);
+}
+
+.seg:hover {
+  background: #2a2a2a;
+  color: var(--text);
+}
+
+.segActive,
+.segActive:hover {
+  background: #2a2a2a;
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px #3a3a3a;
+}
+
+.iconBtn {
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 6px;
+  color: #c9c9c9;
+}
+
+.iconBtn:hover {
+  background: #262626;
+  color: #fff;
+}
+
+/* 保存状态 */
+.saveState {
+  font-size: 10.5px;
+  color: #5f7a5f;
+  white-space: nowrap;
+  user-select: none;
+  margin-left: 2px;
+  transition: color 0.2s;
+}
+
+.saveSaving {
+  color: #c8a05a;
+}
+
+.saveDirty {
+  color: #7d7d7d;
+}
+
+.saveError {
+  color: #d06b62;
+}
+
+/* 撤销 / 重做 */
+.histBtns {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+}
+
+.histBtn {
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 5px;
+  color: #b8b8b8;
+  transition:
+    background 0.12s,
+    color 0.12s;
+}
+
+.histBtn:hover {
+  background: #262626;
+  color: #fff;
+}
+
+.histBtn:disabled,
+.histBtn:disabled:hover {
+  color: #4a4a4a;
+  background: none;
+}
+
+/* 设置下拉 */
+.settingsMenu {
+  position: fixed;
+  top: 48px;
+  right: 10px;
+  min-width: 180px;
+  background: #1c1c1c;
+  border: 1px solid #3a3a3a;
+  border-radius: 8px;
+  padding: 4px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+  z-index: 75;
+}
+
+.settingsItem {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 8px 12px;
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  color: #eaeaea;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.settingsItem:hover {
+  background: #2f2f2f;
+  color: #f59e0b;
+}
+
+.settingsSep {
+  height: 1px;
+  background: #2f2f2f;
+  margin: 4px 2px;
+}
+
+.hiddenInput {
+  display: none;
+}
