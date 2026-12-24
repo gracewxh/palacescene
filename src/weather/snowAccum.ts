@@ -1,0 +1,215 @@
+/**
+ * Snow accumulation — 原样移植自 BasicProceduralBuilding-main/src/snowAccum.ts。
+ *
+ *  - the building's own materials/geometry are never touched — a second instanced
+ *    pass shares the same geometry + instanceMatrix buffers (no extra GPU memory)
+ *    and only IT gets extruded along the normals;
+ *  - fragments outside the accumulation mask are discarded, so the shell only shows
+ *    as a snow cap on upward faces;
+ *  - world normal/position fold in `instanceMatrix` when present, and accumulation
+ *    keys off WORLD up (works for both Y-up editor objects and GLB asset trees).
+ *
+ * `uTime` is shared with the falling snow so the sparkle twinkles in lockstep.
+ */
+import { Color, Vector2, DoubleSide, MeshStandardMaterial } from 'three';
+
+export interface SnowAccumUniforms {
+  uTime: { value: number };
+  uSnowSeed: { value: Vector2 };
+  uSnowScale: { value: number };
+  uSnowHeightVar: { value: number };
+  uSnowCoverage: { value: number };
+  uSnowEdge: { value: number };
+  uSnowThickness: { value: number };
+  uSnowFlatThreshold: { value: number };
+  uSnowColor: { value: Color };
+  uSnowRoughness: { value: number };
+  uSnowSparkle: { value: number };
+  uSnowSparkleScale: { value: number };
+  uSnowBump: { value: number };
+  uSnowBumpScale: { value: number };
+}
+
+export function createSnowAccumUniforms(uTime: { value: number }): SnowAccumUniforms {
+  return {
+    uTime,
+    uSnowSeed: { value: new Vector2(3.0, 7.0) },
+    uSnowScale: { value: 0.6 },
+    uSnowHeightVar: { value: 0.35 },
+    uSnowCoverage: { value: 0.7 },
+    uSnowEdge: { value: 0.15 },
+    uSnowThickness: { value: 0.01 },
+    uSnowFlatThreshold: { value: 0.35 },
+    uSnowColor: { value: new Color(0xeaf1ff) },
+    uSnowRoughness: { value: 0.85 },
+    uSnowSparkle: { value: 0.5 },
+    uSnowSparkleScale: { value: 120.0 },
+    uSnowBump: { value: 0.4 },
+    uSnowBumpScale: { value: 3.0 },
+  };
+}
+
+export const SNOW_GLSL = /* glsl */ `
+varying vec3 vSnowWorldN;
+varying vec3 vSnowWorldP;
+uniform float uTime;
+uniform vec2  uSnowSeed;
+uniform float uSnowScale;
+uniform float uSnowHeightVar;
+uniform float uSnowCoverage;
+uniform float uSnowEdge;
+uniform float uSnowThickness;
+uniform float uSnowFlatThreshold;
+uniform vec3  uSnowColor;
+uniform float uSnowRoughness;
+uniform float uSnowSparkle;
+uniform float uSnowSparkleScale;
+uniform float uSnowBump;
+uniform float uSnowBumpScale;
+
+vec3 snowPermute(vec3 x) { return mod(((x * 34.0) + 1.0) * x, 289.0); }
+float snowNoise(vec2 v) {
+  const vec4 C = vec4(0.211324865405187, 0.366025403784439,
+                     -0.577350269189626, 0.024390243902439);
+  vec2 i  = floor(v + dot(v, C.yy));
+  vec2 x0 = v -   i + dot(i, C.xx);
+  vec2 i1 = (x0.x > x0.y) ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+  vec4 x12 = x0.xyxy + C.xxzz;
+  x12.xy -= i1;
+  i = mod(i, 289.0);
+  vec3 p = snowPermute(snowPermute(i.y + vec3(0.0, i1.y, 1.0)) + i.x + vec3(0.0, i1.x, 1.0));
+  vec3 m = max(0.5 - vec3(dot(x0, x0), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), 0.0);
+  m = m * m; m = m * m;
+  vec3 x = 2.0 * fract(p * C.www) - 1.0;
+  vec3 h = abs(x) - 0.5;
+  vec3 ox = floor(x + 0.5);
+  vec3 a0 = x - ox;
+  m *= 1.79284291400159 - 0.85373472095314 * (a0 * a0 + h * h);
+  vec3 g;
+  g.x  = a0.x * x0.x + h.x * x0.y;
+  g.yz = a0.yz * x12.xz + h.yz * x12.yw;
+  return 130.0 * dot(m, g);
+}
+float snowFbm(vec2 p) {
+  float value = 0.0;
+  float amp = 0.5;
+  for (int i = 0; i < 5; i++) { value += amp * snowNoise(p); p *= 2.0; amp *= 0.5; }
+  return value;
+}
+float snowHash21(vec2 p) {
+  p = fract(p * vec2(123.34, 345.45));
+  p += dot(p, p + 34.345);
+  return fract(p.x * p.y);
+}
+float snowCoverageMask(vec3 worldP) {
+  vec2 xz = worldP.xz + worldP.y * uSnowHeightVar * vec2(0.7, -1.3);
+  float n = snowFbm(xz * uSnowScale + uSnowSeed) * 0.5 + 0.5;
+  float threshold = 1.0 - uSnowCoverage;
+  return smoothstep(threshold - uSnowEdge, threshold + uSnowEdge, n);
+}
+float snowAccumAt(vec3 worldNormal, vec3 worldP) {
+  float up = clamp(worldNormal.y, 0.0, 1.0);
+  float top = smoothstep(uSnowFlatThreshold, 1.0, up);
+  return top * snowCoverageMask(worldP);
+}
+vec3 snowReliefNormal(vec2 worldXZ) {
+  float e = 0.04;
+  float h0 = snowFbm(worldXZ * uSnowBumpScale);
+  float hx = snowFbm(worldXZ * uSnowBumpScale + vec2(e, 0.0));
+  float hz = snowFbm(worldXZ * uSnowBumpScale + vec2(0.0, e));
+  vec2 grad = vec2(hx - h0, hz - h0) / e;
+  return normalize(vec3(-grad.x * uSnowBump, 1.0, -grad.y * uSnowBump));
+}
+`;
+
+/** 若宿主 shader 已声明 uTime，则去掉重复声明，避免 GLSL redefinition */
+function withoutDuplicateTime(header: string, source: string): string {
+  return /uniform\s+float\s+uTime\s*;/.test(source)
+    ? header.replace('uniform float uTime;', '')
+    : header;
+}
+
+/** 雪壳着色器注入：以链式方式追加到任意已带裁剪注入的 shader 上 */
+export function injectSnowShellShader(
+  shader: { uniforms: Record<string, unknown>; vertexShader: string; fragmentShader: string },
+  u: SnowAccumUniforms,
+): void {
+  if (shader.fragmentShader.includes('vSnowWorldN')) return;
+  Object.assign(shader.uniforms, u);
+
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\n' + withoutDuplicateTime(SNOW_GLSL, shader.vertexShader))
+    .replace(
+      '#include <beginnormal_vertex>',
+      `#include <beginnormal_vertex>
+        #ifdef USE_INSTANCING
+          mat3 snowNMat = mat3(modelMatrix) * mat3(instanceMatrix);
+        #else
+          mat3 snowNMat = mat3(modelMatrix);
+        #endif
+        vSnowWorldN = normalize(snowNMat * objectNormal);`,
+    )
+    .replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec4 snowWP = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+        #else
+          vec4 snowWP = modelMatrix * vec4(transformed, 1.0);
+        #endif
+        vSnowWorldP = snowWP.xyz;
+        vec3 snowWN = snowNMat * objectNormal;
+        float snowMs = max(length(snowWN), 1e-4);
+        float snowAccumV = snowAccumAt(snowWN / snowMs, vSnowWorldP);
+        transformed += normalize(objectNormal) * (uSnowThickness * snowAccumV / snowMs);`,
+    );
+
+  shader.fragmentShader = shader.fragmentShader
+    .replace(
+      '#include <common>',
+      '#include <common>\n' + withoutDuplicateTime(SNOW_GLSL, shader.fragmentShader),
+    )
+    .replace(
+      '#include <map_fragment>',
+      `#include <map_fragment>
+        vec3 snowWn = normalize(vSnowWorldN);
+        float snowAmt = snowAccumAt(snowWn, vSnowWorldP);
+        if (snowAmt < 0.12) discard;
+        float snowShade = 0.85 + 0.15 * (snowFbm(vSnowWorldP.xz * uSnowBumpScale * 2.0) * 0.5 + 0.5);
+        float snowSp = snowHash21(floor(vSnowWorldP.xz * uSnowSparkleScale));
+        float snowTwinkle = 0.5 + 0.5 * sin(uTime * 3.0 + snowSp * 30.0);
+        float snowSparkle = step(0.985, snowSp) * snowTwinkle * uSnowSparkle;
+        diffuseColor.rgb = uSnowColor * snowShade + snowSparkle;`,
+    )
+    .replace(
+      '#include <roughnessmap_fragment>',
+      `#include <roughnessmap_fragment>
+        roughnessFactor = uSnowRoughness;
+        roughnessFactor = mix(roughnessFactor, 0.08, snowSparkle);`,
+    )
+    .replace(
+      '#include <normal_fragment_maps>',
+      `#include <normal_fragment_maps>
+        vec3 snowN = snowReliefNormal(vSnowWorldP.xz);
+        vec3 snowView = normalize((viewMatrix * vec4(snowN, 0.0)).xyz);
+        normal = normalize(mix(normal, snowView, clamp(snowAmt * 1.5, 0.0, 1.0)));`,
+    );
+}
+
+export const SNOW_SHELL_CACHE_KEY = 'weather-snow-shell-v1';
+
+export function createSnowShellMaterial(u: SnowAccumUniforms): MeshStandardMaterial {
+  const mat = new MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.85,
+    metalness: 0,
+    side: DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+
+  mat.onBeforeCompile = (shader) => injectSnowShellShader(shader, u);
+  mat.customProgramCacheKey = () => SNOW_SHELL_CACHE_KEY;
+  return mat;
+}

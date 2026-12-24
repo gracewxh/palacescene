@@ -101,7 +101,8 @@ export class Post {
           vec3 col2 = col * trans + uDeepColor * (1.0 - trans) * uFogStrength;
 
           // Volumetric shafts: march the view ray, sampling a caustic pattern
-          // projected up the sun direction to the surface.
+          // projected up the sun / moon direction to the surface.
+          vec3 lightDir = oceanLightDir(uSunDir);
           float dither = fract(sin(dot(vUv, vec2(12.9898, 78.233)) + uTime) * 43758.5453);
           float marchLen = min(viewDist, uMaxDist);
           const int STEPS = 28;
@@ -112,13 +113,13 @@ export class Post {
             vec3 p = uCameraPos + rd * s;
             float below = uSurfaceY - p.y;
             if (below <= 0.0) continue;
-            float proj = below / max(uSunDir.y, 0.15);
-            vec2 sxz = (p + uSunDir * proj).xz;
-            float shaft = caustics(sxz * 0.03 + uSunDir.xz * uTime * 0.25, uTime * 0.5);
+            float proj = below / max(lightDir.y, 0.15);
+            vec2 sxz = (p + lightDir * proj).xz;
+            float shaft = caustics(sxz * 0.03 + lightDir.xz * uTime * 0.25, uTime * 0.5);
             acc += shaft * exp(-below * 0.03);
           }
           acc *= dt;
-          float phase = hg(clamp(dot(rd, uSunDir), -1.0, 1.0), 0.72);
+          float phase = hg(clamp(dot(rd, lightDir), -1.0, 1.0), 0.72);
           vec3 rays = uShaftColor * acc * uShaftDensity * phase;
 
           gl_FragColor = vec4(col2 + rays, 1.0);

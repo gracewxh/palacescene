@@ -27,6 +27,7 @@ import {
 } from '../serializer/serializer';
 import { DEFAULT_COAST_SEA_LEVEL, clampCoastSeaLevel } from '../scene/coastDefaults';
 import { DEFAULT_OCEAN_PRESET } from '../ocean/presets';
+import type { OceanParamValue, OceanParamValues } from '../ocean/oceanParams';
 import {
   DOOR_DEFAULTS,
   FLORA_DEFAULT_FILE,
@@ -215,12 +216,14 @@ export interface EditorState {
   levelDisplayMode: LevelDisplayMode;
   // ---- 环境 ----
   envHour: number;
-  // ---- 海岸环境（编辑器内海景：渲染用，不写入项目存档） ----
-  coastEnabled: boolean;
+  // ---- 统一环境（关 = 默认编辑器；开 = 环境层 + 右侧环境属性面板） ----
+  environmentEnabled: boolean;
   /** 海平面高度（世界 Y） */
   coastSeaLevel: number;
   /** 海洋电影预设名（见 src/ocean/presets.ts） */
   coastPreset: string;
+  /** 环境参数覆盖值（含 oceanEnabled / snowEnabled / rainEnabled 三个开关；切预设时清空） */
+  coastParams: OceanParamValues;
 
   // ---- 动作 ----
   setLevels: (levels: Level[]) => void;
@@ -242,13 +245,17 @@ export interface EditorState {
   setViewMode: (viewMode: ViewMode) => void;
   setLevelDisplayMode: (levelDisplayMode: LevelDisplayMode) => void;
   setEnvHour: (envHour: number) => void;
-  setCoastEnabled: (enabled: boolean) => void;
+  setEnvironmentEnabled: (enabled: boolean) => void;
   setCoastSeaLevel: (seaLevel: number) => void;
   setCoastPreset: (preset: string) => void;
+  setCoastParam: (id: string, value: OceanParamValue) => void;
   resetProjectState: (scene?: SceneData) => void;
 }
 
 const SNAP_CYCLE: readonly SnapMode[] = ['grid', 'lines', 'angles', 'off'];
+
+/** 切预设时保留的三个环境模式开关（其余数值参数回归预设默认值） */
+const ENV_MODE_KEYS = ['oceanEnabled', 'snowEnabled', 'rainEnabled'] as const;
 
 const emptyScene = createEmptyScene(DEFAULT_PROJECT_TITLE);
 
@@ -278,9 +285,10 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
   viewMode: '3d',
   levelDisplayMode: 'ghost',
   envHour: DEFAULT_ENV_HOUR,
-  coastEnabled: false,
+  environmentEnabled: false,
   coastSeaLevel: DEFAULT_COAST_SEA_LEVEL,
   coastPreset: DEFAULT_OCEAN_PRESET,
+  coastParams: {},
 
   setLevels: (levels) => set({ levels: levels.map((level) => ({ ...level })) }),
   setLevel: (level) => set({ level: Number.isFinite(level) ? Math.max(1, Math.round(level)) : 1 }),
@@ -330,12 +338,34 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
   clearSelection: () => set({ selection: null }),
   setDecorType: (decorType) => set({ decorType }),
   setSelectedDecor: (selectedDecorId) => set({ selectedDecorId }),
-  setViewMode: (viewMode) => set({ viewMode }),
+  // 环境层与 2D / 分屏互斥：切到非 3D 视图自动关闭环境，恢复默认编辑器
+  setViewMode: (viewMode) =>
+    set((s) => ({ viewMode, environmentEnabled: viewMode === '3d' ? s.environmentEnabled : false })),
   setLevelDisplayMode: (levelDisplayMode) => set({ levelDisplayMode }),
   setEnvHour: (envHour) => set({ envHour: clampEnvHour(envHour) }),
-  setCoastEnabled: (enabled) => set({ coastEnabled: enabled }),
+  // 开启环境时自动回到 3D 单视图；三项模式开关由右侧环境属性面板控制
+  setEnvironmentEnabled: (enabled) =>
+    set((s) => ({
+      environmentEnabled: enabled,
+      viewMode: enabled && s.viewMode !== '3d' ? '3d' : s.viewMode,
+    })),
   setCoastSeaLevel: (seaLevel) => set({ coastSeaLevel: clampCoastSeaLevel(seaLevel) }),
-  setCoastPreset: (preset) => set({ coastPreset: preset }),
+  setCoastPreset: (preset) =>
+    set((state) => {
+      const modes: OceanParamValues = {};
+      for (const key of ENV_MODE_KEYS) {
+        if (state.coastParams[key] !== undefined) modes[key] = state.coastParams[key];
+      }
+      return { coastPreset: preset, coastParams: modes };
+    }),
+  setCoastParam: (id, value) =>
+    set((state) => {
+      const next = { ...state.coastParams, [id]: value };
+      // 雨与雪互斥，海洋可与雨 / 雪共存
+      if (id === 'snowEnabled' && value === true) next.rainEnabled = false;
+      if (id === 'rainEnabled' && value === true) next.snowEnabled = false;
+      return { coastParams: next };
+    }),
   resetProjectState: (scene) =>
     set((state) => ({
       levels: scene ? scene.levels.map((level) => ({ ...level })) : createEmptyScene().levels,
@@ -352,5 +382,6 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
       selection: null,
       selectedDecorId: null,
       measure: null,
+      coastParams: {},
     })),
 }));

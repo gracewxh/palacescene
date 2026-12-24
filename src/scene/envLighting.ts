@@ -1,9 +1,9 @@
 /**
- * 固定舒适光照预设：不再提供 0~24 小时时间滑块。
+ * 历史固定舒适光照常量（COMFORT_LIGHTING）。
  *
- * 主光偏暖、强度高；环境光与环境反射压低，天空 / 半球光为冷色补光，
- * 让地面与建筑保持清晰的明暗层次，同时整体不刺眼。SceneManager 只负责把
- * 这些数值写进 THREE 对象，测试可直接对预设做断言（无需 WebGL）。
+ * 编辑器默认光照已按用户要求替换为源程序三时段光照预设
+ * （见 src/weather/presets.ts，golden hour / day / night）；
+ * 本文件仅保留原常量供海岸光照回归测试（coastSun.test.ts）对照使用。
  */
 
 export interface EnvLighting {

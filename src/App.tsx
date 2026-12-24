@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import type * as THREE from 'three';
 import styles from './App.module.css';
 import { BuildingOverlay } from './building/BuildingOverlay';
@@ -38,10 +38,21 @@ import ContextMenu from './ui/ContextMenu';
 import ConfirmDialog from './ui/ConfirmDialog';
 import ProjectLibrary from './ui/ProjectLibrary';
 import MissingFilesPrompt from './ui/MissingFilesPrompt';
-import CoastPanel from './ui/CoastPanel';
-import { CUSTOM_OCEAN_PRESET } from './ocean/customOceanParams';
+import EnvironmentPanel from './ui/EnvironmentPanel';
+import { WeatherController } from './weather/WeatherController';
+import { DEFAULT_WEATHER_STATE, type WeatherParamKey, type WeatherState } from './weather/params';
+import { ENV_PARAMS } from './ocean/environmentParams';
+import type { OceanParamValues } from './ocean/oceanParams';
 
-const OceanSceneView = lazy(() => import('./ui/OceanSceneView'));
+/** 从统一环境参数快照还原雨雪叠加参数（后处理与光照不在天气侧单独设定） */
+function weatherStateFromParams(params: OceanParamValues): WeatherState {
+  const state: WeatherState = { ...DEFAULT_WEATHER_STATE };
+  for (const spec of ENV_PARAMS) {
+    if (spec.origin !== 'weather' || params[spec.id] === undefined) continue;
+    state[spec.target as WeatherParamKey] = params[spec.id] as never;
+  }
+  return state;
+}
 
 /** 键盘事件是否来自文本输入（F 进入漫游不能打断改名 / 输入框） */
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -61,7 +72,8 @@ function isTypingTarget(target: EventTarget | null): boolean {
  * 预览模式（mode === 'preview'）下 body 带 preview-mode class，不渲染任何编辑 UI，
  * 只保留画布与退出提示；ESC 回到编辑模式。
  * 漫游模式（mode === 'walk'）下显示准星 / 未锁定提示 / 门窗交互提示。
- * 海洋场景模式（mode === 'ocean'）下暂停编辑视口循环，全屏挂载独立的 OceanSceneView。
+ * 环境开关（environmentEnabled）关闭时为默认编辑器；开启后右侧显示统一环境属性面板，
+ * 面板内「海洋 / 雨 / 雪」三项可组合（雨与雪互斥，海洋可与雨 / 雪共存）。
  */
 export default function App(): JSX.Element {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -70,9 +82,9 @@ export default function App(): JSX.Element {
   const setMode = useEditorStore((state) => state.setMode);
   const walkLocked = useUiStore((state) => state.walkLocked);
   const interactPrompt = useUiStore((state) => state.interactPrompt);
-  const coastEnabled = useEditorStore((state) => state.coastEnabled);
-  // 海洋场景全屏时编辑器不在前台：撤销 / 重做快捷键让位给它
-  useHistoryShortcuts(mode !== 'ocean');
+  const environmentEnabled = useEditorStore((state) => state.environmentEnabled);
+  const oceanEnabled = useEditorStore((state) => state.coastParams.oceanEnabled === true);
+  useHistoryShortcuts(true);
 
   // 预览模式：body 加 preview-mode class（CSS 兜底隐藏编辑 UI + 光标手势），退出时移除
   useEffect(() => {
@@ -106,6 +118,24 @@ export default function App(): JSX.Element {
     // 选中实体的橙色包围框（所有可选类型共用，随选中 / 场景 / 楼层变化刷新）
     const selectionBox = new SelectionBoxOverlay();
     selectionBox.attach(scene);
+
+    /* ---------- 雨雪叠加层（天空 / 云 / 太阳 / 后处理统一继承环境层） ---------- */
+    let weather: WeatherController | null = null;
+    let weatherActive = false;
+    const syncWeather = (active: boolean): void => {
+      if (active === weatherActive) return;
+      if (active) {
+        if (weather === null) weather = new WeatherController(scene, perspectiveCamera);
+        weatherActive = true;
+        weather.attach();
+        manager.attachWeather(weather);
+        weather.applyState(weatherStateFromParams(useEditorStore.getState().coastParams));
+      } else {
+        weatherActive = false;
+        weather?.detach();
+        manager.attachWeather(null);
+      }
+    };
 
     const contextProvider = (): ToolContext | null => {
       const s = manager.getScene();
@@ -193,12 +223,14 @@ export default function App(): JSX.Element {
       const cityOpeningChanged = useSceneStore.getState().animateOpenings(dt);
       const buildingOpeningChanged = animateBuildingOpenings(dt);
       selectionBox.updateIfAnimating(cityOpeningChanged || buildingOpeningChanged);
-      // 海岸环境：轮询相机是否入水，驱动面板 / HUD 的「水下」标记
-      if (useEditorStore.getState().coastEnabled) {
+      // 环境「海洋」：轮询相机是否入水，驱动面板的「水下」标记
+      if (useEditorStore.getState().coastParams.oceanEnabled === true) {
         const under = manager.isCoastUnderwater?.() ?? false;
         const ui = useUiStore.getState();
         if (ui.coastUnderwater !== under) ui.setCoastUnderwater(under);
       }
+      // 天气：推进粒子时间、相机跟随、湿滑材质与雪壳层同步
+      weather?.update(dt);
     });
 
     /* ---------- 漫游键盘：E 开合准星指向的门窗；编辑模式 F 进入漫游 ---------- */
@@ -264,19 +296,21 @@ export default function App(): JSX.Element {
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('pagehide', handlePageHide);
 
-    // 初次同步：楼层可见性 / 固定光照 / 材质开关 / 视图模式
-    manager.applyFixedLighting();
+    // 初次同步：楼层可见性 / 材质开关 / 视图模式（光照由环境层或编辑器基础光提供）
     manager.applyMaterialMode(useUiStore.getState().materialsEnabled);
     manager.setViewMode?.(useEditorStore.getState().viewMode);
     manager.setPreviewMode?.(useEditorStore.getState().mode === 'preview');
-    manager.setSuspended?.(useEditorStore.getState().mode === 'ocean');
-    // 海岸环境初始同步（挂载前 store 里可能已是开启状态）
+    // 环境初始同步（挂载前 store 里可能已是开启状态）
     const initialEditor = useEditorStore.getState();
+    const initialSeaOn = initialEditor.coastParams.oceanEnabled === true;
     manager.setCoastConfig?.({
-      enabled: initialEditor.coastEnabled,
+      enabled: initialEditor.environmentEnabled,
+      seaEnabled: initialSeaOn,
       seaLevel: initialEditor.coastSeaLevel,
       preset: initialEditor.coastPreset,
+      params: initialEditor.coastParams,
     });
+    syncWeather(initialEditor.environmentEnabled);
     applyLevelVisibility();
     applyRailingHighlight();
     selectionBox.update();
@@ -300,13 +334,12 @@ export default function App(): JSX.Element {
       }
 
       if (state.mode !== prev.mode) {
-        // 海洋场景独占全屏渲染：暂停 / 恢复编辑视口的帧循环
-        manager.setSuspended?.(state.mode === 'ocean');
         // 预览模式左键改为旋转视角；编辑 / 漫游下左键交还工具 / 准星
         manager.setPreviewMode?.(state.mode === 'preview');
         // 离开编辑模式：收起网格点阵 / 绘制预览线 / 长度标签（对应原版 setPreview / 进漫游清理）
         if (state.mode !== 'edit') manager.getOverlay?.()?.resetAll();
         const ui = useUiStore.getState();
+        const seaOn = state.environmentEnabled && state.coastParams.oceanEnabled === true;
         if (state.mode === 'walk') {
           // 漫游是第一人称透视：强制回到 3D 视图
           if (state.viewMode !== '3d') state.setViewMode('3d');
@@ -314,28 +347,19 @@ export default function App(): JSX.Element {
           ui.setInteractPrompt(null);
           promptCache = null;
           walk?.activate();
-          state.setHint(state.coastEnabled ? WALK_COAST_HINT : WALK_HINT);
+          state.setHint(seaOn ? WALK_COAST_HINT : WALK_HINT);
         } else {
           walk?.deactivate();
           ui.setWalkLocked(false);
           ui.setInteractPrompt(null);
           promptCache = null;
           if (prev.mode === 'walk') {
-            // 海岸环境：在水下退出漫游时把相机送回岸边，避免编辑模式卡在海底看不到岛
-            if (state.coastEnabled && manager.isCoastUnderwater?.() === true) {
+            // 环境「海洋」：在水下退出漫游时把相机送回岸边，避免编辑模式卡在海底看不到岛
+            if (seaOn && manager.isCoastUnderwater?.() === true) {
               if (moveCameraToShore()) useUiStore.getState().setCoastUnderwater(false);
             }
             state.setHint('');
             toolManager.reapplyActiveTool();
-          }
-          // 从海洋场景回到编辑：收掉进入前画到一半的预览，重新应用当前工具
-          if (prev.mode === 'ocean') {
-            state.setHint('');
-            toolManager.reapplyActiveTool();
-            // 海岸正选「自定义」时，用刚调好的快照刷新海面 / 太阳
-            if (state.coastEnabled && state.coastPreset === CUSTOM_OCEAN_PRESET) {
-              manager.refreshCoastPreset?.();
-            }
           }
         }
         applyLevelVisibility();
@@ -347,20 +371,33 @@ export default function App(): JSX.Element {
         }
       }
 
-      // 海岸环境配置变化 → 交给 SceneManager 启停 / 更新海面与沙滩裙边
+      // 环境开关 / 海面开关 / 海平面 / 预设变化 → 交给 SceneManager 挂载、重建或恢复
+      const prevSeaOn = prev.coastParams.oceanEnabled === true;
+      const seaOn = state.coastParams.oceanEnabled === true;
       if (
-        state.coastEnabled !== prev.coastEnabled ||
+        state.environmentEnabled !== prev.environmentEnabled ||
+        seaOn !== prevSeaOn ||
         state.coastSeaLevel !== prev.coastSeaLevel ||
         state.coastPreset !== prev.coastPreset
       ) {
         manager.setCoastConfig?.({
-          enabled: state.coastEnabled,
+          enabled: state.environmentEnabled,
+          seaEnabled: seaOn,
           seaLevel: state.coastSeaLevel,
           preset: state.coastPreset,
+          params: state.coastParams,
         });
-        if (!state.coastEnabled) useUiStore.getState().setCoastUnderwater(false);
-        if (state.mode === 'walk' && state.coastEnabled !== prev.coastEnabled) {
-          state.setHint(state.coastEnabled ? WALK_COAST_HINT : WALK_HINT);
+        if (!state.environmentEnabled || !seaOn) useUiStore.getState().setCoastUnderwater(false);
+        if (state.mode === 'walk' && (state.environmentEnabled !== prev.environmentEnabled || seaOn !== prevSeaOn)) {
+          state.setHint(state.environmentEnabled && seaOn ? WALK_COAST_HINT : WALK_HINT);
+        }
+      }
+
+      // 统一环境参数微调：先整体同步雨雪叠加状态（兼容切预设清空），再逐项写入宿主
+      if (state.coastParams !== prev.coastParams) {
+        weather?.applyState(weatherStateFromParams(state.coastParams));
+        for (const [id, value] of Object.entries(state.coastParams)) {
+          if (prev.coastParams[id] !== value) manager.setEnvironmentParam?.(id, value);
         }
       }
 
@@ -383,6 +420,10 @@ export default function App(): JSX.Element {
       ) {
         useProjectStore.getState().markDirty();
       }
+
+      // 环境整体与 2D / 分屏互斥，仅 3D 单视图挂载雨雪叠加
+      const wantWeather = state.environmentEnabled && state.viewMode === '3d';
+      if (wantWeather !== weatherActive) syncWeather(wantWeather);
 
       // 选中目标 / 楼层 / 模式 / 工具状态变化后刷新包围框
       selectionBox.update();
@@ -423,6 +464,9 @@ export default function App(): JSX.Element {
       unsubscribeScene();
       unsubscribeUi();
       unsubscribeEditor();
+      weather?.dispose();
+      weather = null;
+      manager.attachWeather(null);
       toolManager.dispose();
       manager.setEventSink(null);
       bindHistoryScene(null);
@@ -434,7 +478,6 @@ export default function App(): JSX.Element {
 
   const isPreview = mode === 'preview';
   const isWalk = mode === 'walk';
-  const isOcean = mode === 'ocean';
 
   return (
     <div className={`${styles.app} ${isPreview ? styles.preview : ''}`} data-mode={mode}>
@@ -457,7 +500,8 @@ export default function App(): JSX.Element {
             <div className={styles.walkTip} data-walk-tip>
               点击画布锁定鼠标
               <br />
-              WASD 移动 · Shift 加速 · 可沿楼梯上下楼{coastEnabled ? ' · 可下海' : ''} · ESC 退出
+              WASD 移动 · Shift 加速 · 可沿楼梯上下楼
+              {environmentEnabled && oceanEnabled ? ' · 可下海' : ''} · ESC 退出
             </div>
           )}
           {walkLocked && interactPrompt !== null && (
@@ -467,7 +511,7 @@ export default function App(): JSX.Element {
           )}
         </div>
       )}
-      {!isPreview && !isOcean && (
+      {!isPreview && (
         <>
           <Navbar />
           <ViewBar />
@@ -481,13 +525,8 @@ export default function App(): JSX.Element {
           <Inspector />
           <CityPanel />
           <HintBar />
-          {coastEnabled && <CoastPanel />}
+          {environmentEnabled && <EnvironmentPanel />}
         </>
-      )}
-      {isOcean && (
-        <Suspense fallback={<div className={styles.oceanLoading}>正在加载海洋场景…</div>}>
-          <OceanSceneView />
-        </Suspense>
       )}
       <Toast />
       <ContextMenu />

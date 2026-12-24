@@ -3,13 +3,16 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { CanvasEventSink, CanvasPointerEventType } from '../tools/types';
 import type { ViewMode } from '../types';
-import { COMFORT_LIGHTING } from './envLighting';
 import { editorSunFromOceanSun } from './coastSun';
+import { TIME_OF_DAY_PRESETS } from '../weather/presets';
+import { WeatherSkyEnvironment } from '../weather/skyEnvironment';
 import { PreviewOverlay } from './previewOverlay';
 import { CoastEnvironment } from '../ocean/CoastEnvironment';
 import { DEFAULT_OCEAN_PRESET } from '../ocean/presets';
-import { useCustomOceanParams } from '../ocean/customOceanParams';
+import type { OceanParamValue, OceanParamValues } from '../ocean/oceanParams';
+import { DEFAULT_ENV_PARAMS, ENV_PARAM_BY_ID } from '../ocean/environmentParams';
 import { DEFAULT_COAST_SEA_LEVEL } from './coastDefaults';
+import type { WeatherController } from '../weather/WeatherController';
 import {
   applyOrthoView,
   ORTHO_CAMERA_Y,
@@ -46,11 +49,15 @@ const SHADOW_NORMAL_BIAS = 0.05;
 /** 渲染器像素比上限：编辑器与古建叠加层共用（保证两画布物理分辨率一致） */
 export const MAX_PIXEL_RATIO = 2;
 
-/** 海岸环境配置：是否启用、海平面高度、海洋预设 */
+/** 统一环境配置：是否启用环境层、是否生成海面、海平面高度、海洋预设 */
 export interface CoastConfig {
   enabled: boolean;
+  /** 右侧环境面板「海洋」开关：true 时生成海面 / 沙滩 / 水下，false 时仅环境层 */
+  seaEnabled?: boolean;
   seaLevel: number;
   preset: string;
+  /** 自定义环境参数（构造 / 切预设后恢复） */
+  params?: OceanParamValues;
 }
 
 /**
@@ -78,29 +85,6 @@ interface PlainMaterialOrig {
   envMapIntensity: number;
   map: THREE.Texture | null;
 }
-
-interface SkyUniforms {
-  [uniform: string]: { value: THREE.Color };
-  uTopColor: { value: THREE.Color };
-  uBottomColor: { value: THREE.Color };
-}
-
-/** 统一天空渐变着色器（固定舒适光照，漫游 / 预览模式同样使用） */
-const SKY_VERT = `
-  varying vec3 vWorldPos;
-  void main() {
-    vec4 wp = modelMatrix * vec4(position, 1.0);
-    vWorldPos = wp.xyz;
-    gl_Position = projectionMatrix * viewMatrix * wp;
-  }`;
-const SKY_FRAG = `
-  uniform vec3 uTopColor;
-  uniform vec3 uBottomColor;
-  varying vec3 vWorldPos;
-  void main() {
-    float t = clamp(vWorldPos.y / 300.0 * 0.5 + 0.5, 0.0, 1.0);
-    gl_FragColor = vec4(mix(uBottomColor, uTopColor, t), 1.0);
-  }`;
 
 /** 释放一棵子树里所有 Mesh / Line / Points 的几何与材质 */
 function disposeObjectTree(root: THREE.Object3D): void {
@@ -147,7 +131,9 @@ export class SceneManager {
   private sunLight: THREE.DirectionalLight | null = null;
   private hemiLight: THREE.HemisphereLight | null = null;
   private ambientLight: THREE.AmbientLight | null = null;
-  private skyUniforms: SkyUniforms | null = null;
+  private fillLight: THREE.DirectionalLight | null = null;
+  /** 编辑器静态基础天空穹顶（海岸环境层启用时由 CoastEnvironment 自动收起） */
+  private weatherSky: WeatherSkyEnvironment | null = null;
   private materialsEnabled = true;
 
   /** 2D 正交俯视相机（与透视相机共用同一个 scene） */
@@ -181,15 +167,18 @@ export class SceneManager {
   private panState: { pointerId: number; x: number; y: number } | null = null;
   /** 编辑辅助覆盖层（网格点阵 / 绘制预览 / 长度标签） */
   private overlay: PreviewOverlay | null = null;
-  /** 是否暂停编辑视口渲染循环（进入海洋场景等独占渲染时暂停，避免双 WebGL 循环抢 GPU） */
-  private suspended = false;
-  /** 海岸环境（启用时把海洋管线挂到编辑器场景上；null = 普通陆地渲染） */
+  /** 海岸环境（启用时把环境层 / 海面层挂到编辑器场景上；null = 默认编辑器） */
   private coast: CoastEnvironment | null = null;
   private coastConfig: CoastConfig = {
     enabled: false,
+    seaEnabled: false,
     seaLevel: DEFAULT_COAST_SEA_LEVEL,
     preset: DEFAULT_OCEAN_PRESET,
   };
+  /** 雨雪叠加层控制器（默认 null，完全不介入原有渲染链路） */
+  private weather: WeatherController | null = null;
+  /** 当前环境层是否包含海面层（false = 仅环境层，不生成海面与沙滩） */
+  private envSeaEnabled = false;
 
   private constructor() {}
 
@@ -201,34 +190,14 @@ export class SceneManager {
   }
 
   /**
-   * 暂停 / 恢复编辑视口渲染循环。
-   * 进入海洋场景等独立全屏渲染时暂停，退出后重新起帧；场景内容与相机状态保持不变。
-   */
-  setSuspended(suspended: boolean): void {
-    if (this.suspended === suspended) return;
-    this.suspended = suspended;
-    if (suspended) {
-      if (this.rafId !== 0) {
-        cancelAnimationFrame(this.rafId);
-        this.rafId = 0;
-      }
-      this.lastFrameTime = 0;
-      return;
-    }
-    if (this.rafId === 0 && this.renderer !== null) {
-      this.lastFrameTime = 0;
-      this.rafId = requestAnimationFrame(this.tick);
-    }
-  }
-
-  /**
-   * 海岸环境配置：启用时把海洋渲染管线（海面 / 天空 / 海床 / 沙滩裙边 / 体积云 / 水下后处理）
-   * 挂到编辑器现有场景上，3D 视图改走海洋双 pass；禁用时完整恢复编辑器渲染状态。
+   * 统一环境配置：启用时挂接天空 / 体积云 / 太阳 / 电影后处理；
+   * seaEnabled 为 true 时额外生成海面 / 沙滩 / 水下并走双 pass；禁用时完整恢复默认编辑器。
    */
   setCoastConfig(config: Partial<CoastConfig>): void {
     const next: CoastConfig = { ...this.coastConfig, ...config };
     if (
       next.enabled === this.coastConfig.enabled &&
+      next.seaEnabled === this.coastConfig.seaEnabled &&
       next.seaLevel === this.coastConfig.seaLevel &&
       next.preset === this.coastConfig.preset
     ) {
@@ -247,13 +216,62 @@ export class SceneManager {
     return this.coast?.isUnderwater() ?? false;
   }
 
+  /** 设置统一环境参数表中的单项（海洋参数走海岸宿主，雨雪参数走叠加控制器） */
+  setCoastParam(id: string, value: OceanParamValue): void {
+    this.setEnvironmentParam(id, value);
+  }
+
+  /** 读取海岸环境全部海洋参数快照（供面板回显） */
+  getCoastParams(): OceanParamValues | null {
+    return this.coast?.getAllOceanParams() ?? null;
+  }
+
+  /** 读取统一环境参数快照（52 海洋 + 51 雨雪叠加 + 3 个模式开关 + 预设） */
+  getEnvironmentParams(): OceanParamValues {
+    const out: OceanParamValues = { ...DEFAULT_ENV_PARAMS };
+    if (this.coast !== null) {
+      for (const [id, value] of Object.entries(this.coast.getAllOceanParams())) out[id] = value;
+    }
+    if (this.weather !== null) {
+      for (const [key, value] of Object.entries(this.weather.getWeatherState())) {
+        if (key in out) out[key] = value as OceanParamValue;
+      }
+    }
+    out.oceanEnabled = this.coastConfig.seaEnabled === true;
+    return out;
+  }
+
+  /** 写入统一环境参数表中的任意一项 */
+  setEnvironmentParam(id: string, value: OceanParamValue): void {
+    if (id === 'oceanEnabled') {
+      this.setCoastConfig({ seaEnabled: Boolean(value) });
+      return;
+    }
+    const spec = ENV_PARAM_BY_ID.get(id);
+    if (spec === undefined) throw new Error(`未知环境参数：${id}`);
+    if (spec.origin === 'ocean') this.coast?.setOceanParam(id, value);
+    else {
+      if (id === 'snowEnabled' && value === true) this.weather?.setWeatherParam('rainEnabled', false);
+      if (id === 'rainEnabled' && value === true) this.weather?.setWeatherParam('snowEnabled', false);
+      this.weather?.setWeatherParam(id as never, value as never);
+    }
+  }
+
+  /** 挂载 / 卸载雨雪叠加控制器（由统一环境开关驱动，不单独接管天空与渲染链） */
+  attachWeather(controller: WeatherController | null): void {
+    this.weather = controller;
+  }
+
   private applyCoastConfig(): void {
-    const { enabled, seaLevel, preset } = this.coastConfig;
-    if (!enabled) {
+    const { enabled, seaLevel, preset, params } = this.coastConfig;
+    // 环境层与海面层共用 CoastEnvironment，区别只在 seaEnabled
+    const envActive = enabled;
+    const seaEnabled = enabled && this.coastConfig.seaEnabled === true;
+    if (!envActive) {
       if (this.coast !== null) {
         this.coast.dispose();
         this.coast = null;
-        // 关闭海岸：编辑器主光 / 半球光恢复固定舒适光照（COMFORT_LIGHTING）
+        this.envSeaEnabled = false;
         this.applyFixedLighting();
       }
       return;
@@ -262,37 +280,52 @@ export class SceneManager {
     const renderer = this.renderer;
     const camera = this.camera;
     if (scene === null || renderer === null || camera === null) return;
-    if (this.coast === null) {
+    if (this.coast === null || this.envSeaEnabled !== seaEnabled) {
+      this.coast?.dispose();
+      this.coast = null;
+      this.envSeaEnabled = seaEnabled;
       this.coast = new CoastEnvironment(scene, renderer, camera, {
         seaLevel,
         preset,
         width: this.viewWidth,
         height: this.viewHeight,
+        seaEnabled,
         onSunChange: (sunDir) => this.applyCoastSun(sunDir),
-        getCustomParams: () => useCustomOceanParams.getState().custom,
+        params,
       });
       this.coast.setViewport3d(this.viewMode === '3d');
       return;
     }
     this.coast.setSeaLevel(seaLevel);
     this.coast.setPreset(preset);
+    if (params) {
+      for (const [id, value] of Object.entries(params)) {
+        if (ENV_PARAM_BY_ID.get(id)?.origin === 'ocean') this.coast.setOceanParam(id, value);
+      }
+    }
   }
 
-  /** 从全屏海洋返回后刷新海岸预设（若选的是「自定义」，读取最新调参快照） */
-  refreshCoastPreset(): void {
-    if (this.coast !== null) this.coast.setPreset(this.coastConfig.preset);
-  }
-
-  /** 海岸模式：编辑器场景主光共享海洋的太阳方向与色温（阴影相机距离保持不变） */
+  /** 海岸模式：编辑器场景主光共享海洋的太阳 / 月光方向与色温（阴影相机距离保持不变） */
   private applyCoastSun(sunDir: THREE.Vector3): void {
     const sun = this.sunLight;
     const hemi = this.hemiLight;
+    const ambient = this.ambientLight;
+    const fill = this.fillLight;
     if (sun === null || hemi === null) return;
     const mapped = editorSunFromOceanSun(sunDir, SUN_POSITION.length());
     sun.position.copy(mapped.position);
     sun.intensity = mapped.intensity;
     sun.color.copy(mapped.color);
     hemi.intensity = mapped.hemiIntensity;
+    if (ambient !== null) {
+      ambient.intensity = mapped.ambientIntensity;
+      ambient.color.copy(mapped.ambientColor);
+    }
+    if (fill !== null) {
+      fill.intensity = mapped.fillIntensity;
+      fill.color.copy(mapped.fillColor);
+    }
+    if (this.scene !== null) this.scene.environmentIntensity = mapped.envIntensity;
   }
 
   /** 把渲染器挂到指定容器上；重复挂载同一容器是幂等的 */
@@ -370,29 +403,16 @@ export class SceneManager {
     const ambient = new THREE.AmbientLight(0xffffff, 0.15);
     scene.add(ambient);
     this.ambientLight = ambient;
-    const fill = new THREE.DirectionalLight(0x9fb4ff, 0.22);
-    fill.position.set(-20, 14, -24);
+    const fill = new THREE.DirectionalLight(0x8fb4e8, 0.45);
+    fill.position.set(-35, 24.5, -28);
     scene.add(fill);
+    this.fillLight = fill;
 
-    // ---- 天空渐变球（BackSide 天空盒，不参与射线检测） ----
-    const skyUniforms: SkyUniforms = {
-      uTopColor: { value: new THREE.Color(COMFORT_LIGHTING.skyTopColor) },
-      uBottomColor: { value: new THREE.Color(COMFORT_LIGHTING.skyBottomColor) },
-    };
-    const skyMat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      uniforms: skyUniforms,
-      vertexShader: SKY_VERT,
-      fragmentShader: SKY_FRAG,
-    });
-    const sky = new THREE.Mesh(new THREE.SphereGeometry(300, 32, 16), skyMat);
-    sky.name = 'sky';
-    sky.frustumCulled = false;
-    scene.add(sky);
-    this.skyUniforms = skyUniforms;
+    // ---- 编辑器静态基础天空穹顶（名称 'sky' 由海岸环境层自动接管并恢复） ----
+    this.weatherSky = new WeatherSkyEnvironment(scene);
     scene.background = null;
-    scene.fog = new THREE.Fog(COMFORT_LIGHTING.fogColor, 70, 190);
+    const basePreset = TIME_OF_DAY_PRESETS['golden hour'];
+    scene.fog = new THREE.FogExp2(basePreset.fogColor, basePreset.fogDensity);
     this.applyFixedLighting();
 
     // ---- 轨道控制：左键旋转 / 中键推拉 / 右键平移 / 滚轮缩放 ----
@@ -453,7 +473,6 @@ export class SceneManager {
       cancelAnimationFrame(this.rafId);
       this.rafId = 0;
     }
-    this.suspended = false;
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     window.removeEventListener('resize', this.handleWindowResize);
@@ -464,9 +483,14 @@ export class SceneManager {
     this.overlay?.dispose();
     this.overlay = null;
 
-    // 先卸载海岸环境：它会把自己的对象移出场景并恢复天空 / 雾 / 清屏色
+    // 先卸载海岸环境与天气：它们会把自己挂进场景并注入材质
+    this.weather?.dispose();
+    this.weather = null;
     this.coast?.dispose();
     this.coast = null;
+    this.weatherSky?.dispose();
+    this.weatherSky = null;
+    this.fillLight = null;
 
     if (this.scene !== null) {
       disposeObjectTree(this.scene);
@@ -495,7 +519,6 @@ export class SceneManager {
     this.sunLight = null;
     this.hemiLight = null;
     this.ambientLight = null;
-    this.skyUniforms = null;
     this.materialsEnabled = true;
     this.viewMode = '3d';
     this.orbitRequested = true;
@@ -620,34 +643,42 @@ export class SceneManager {
     this.applyOrbitEnabled();
   }
 
-  /** 应用固定舒适光照：暖色主光 + 冷色补光 + 浅色天空 / 雾（预设见 envLighting.ts） */
+  /**
+   * 编辑器静态基础光照（无海岸 / 无天气时使用；环境层启用时主光由海岸太阳共享）；
+   * 天气不再单独设定三时段光照预设与天空，均继承海岸环境层。
+   */
   applyFixedLighting(): void {
     const scene = this.scene;
     const sun = this.sunLight;
     const hemi = this.hemiLight;
     const ambient = this.ambientLight;
-    const skyUniforms = this.skyUniforms;
-    if (
-      scene === null ||
-      sun === null ||
-      hemi === null ||
-      ambient === null ||
-      skyUniforms === null
-    ) {
+    const fill = this.fillLight;
+    const renderer = this.renderer;
+    if (scene === null || sun === null || hemi === null || ambient === null || fill === null) {
       return;
     }
-    const env = COMFORT_LIGHTING;
-    sun.position.set(env.sunPosition.x, env.sunPosition.y, env.sunPosition.z);
-    sun.intensity = env.sunIntensity;
-    sun.color.setHex(env.sunColor);
-    skyUniforms.uTopColor.value.setHex(env.skyTopColor);
-    skyUniforms.uBottomColor.value.setHex(env.skyBottomColor);
-    ambient.intensity = env.ambientIntensity;
-    hemi.intensity = env.hemiIntensity;
-    hemi.color.setHex(env.hemiColor);
-    hemi.groundColor.setHex(env.hemiGroundColor);
-    scene.environmentIntensity = env.envIntensity;
-    if (scene.fog instanceof THREE.Fog) scene.fog.color.setHex(env.fogColor);
+    const preset = TIME_OF_DAY_PRESETS['golden hour'];
+    // 太阳方向来自预设，距离沿用阴影相机设计距离，保证阴影投射范围不变
+    sun.position.copy(preset.sunDir).multiplyScalar(SUN_POSITION.length());
+    sun.color.setHex(preset.sunColor);
+    sun.intensity = preset.sunIntensity;
+    fill.position.set(-35, 24.5, -28);
+    fill.color.setHex(preset.fillColor);
+    fill.intensity = preset.fillIntensity;
+    ambient.color.setHex(preset.ambColor);
+    ambient.intensity = preset.ambIntensity;
+    // 源程序没有 HemisphereLight，置零避免叠加改变三时段光比
+    hemi.intensity = 0;
+    hemi.color.setHex(preset.ambColor);
+    hemi.groundColor.setHex(preset.haze);
+    scene.environmentIntensity = preset.envIntensity;
+    if (renderer !== null) renderer.toneMappingExposure = preset.exposure;
+    if (scene.fog instanceof THREE.FogExp2) {
+      scene.fog.color.setHex(preset.fogColor);
+      scene.fog.density = preset.fogDensity;
+    } else {
+      scene.fog = new THREE.FogExp2(preset.fogColor, preset.fogDensity);
+    }
   }
 
   /**
@@ -847,7 +878,8 @@ export class SceneManager {
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       if (this.coast !== null) {
-        // 海岸环境：折射背景 → HDR 主场景 → 体积云 → 水下 / 泛光 / ACES
+        // 海岸环境层（含海面或仅环境层）：HDR 主场景 → 体积云 → Post.js 泛光 / ACES
+        // 雨雪粒子 / 积雪 / 湿滑随主场景 pass 渲染，后处理统一继承海岸，不单独设定
         this.coast.setViewport3d(true);
         this.coast.render(renderer, scene, camera);
         return;
@@ -879,11 +911,6 @@ export class SceneManager {
     const camera = this.camera;
     const orbit = this.orbit;
     if (renderer === null || scene === null || camera === null || orbit === null) return;
-    if (this.suspended) {
-      this.rafId = 0;
-      return;
-    }
-
     this.rafId = requestAnimationFrame(this.tick);
     const now = performance.now();
     const dt =

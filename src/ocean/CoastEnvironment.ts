@@ -33,18 +33,20 @@ import {
   TERRAIN_VERTEX_COUNT,
   readTerrainHeights,
 } from '../builders/terrainBuilder';
-import { DEFAULT_OCEAN_PRESET, applyOceanPreset } from './presets';
+import { DEFAULT_OCEAN_PRESET, applyOceanPreset, type OceanPresetApplier } from './presets';
 import {
-  CUSTOM_OCEAN_PRESET,
-  applyCustomOceanParams,
-  type CustomOceanApplier,
-  type CustomOceanParams,
-} from './customOceanParams';
+  OCEAN_PARAM_BY_ID,
+  applyOceanParams,
+  getAllOceanParams,
+  readOceanParam,
+  writeOceanParam,
+  type OceanParamAccessors,
+  type OceanParamValue,
+  type OceanParamValues,
+} from './oceanParams';
 
 /** 与海洋 Floor 默认深度一致的海床标高 */
 const FLOOR_DEPTH = -COAST_SEABED_Y;
-/** 云影强度（与 OceanScene / 上游 main.js 一致） */
-const CLOUD_SHADOW_STRENGTH = 0.5;
 /** 裙边径向分段数 */
 const SKIRT_RINGS = 8;
 /** 干沙 / 湿沙颜色（线性空间，配合顶点色） */
@@ -63,8 +65,14 @@ export interface CoastEnvironmentOptions {
   onUnderwaterChange?: (underwater: boolean) => void;
   /** 太阳方向变化（初始化 / 切换预设）时回调，供编辑器场景光照共享同一个太阳 */
   onSunChange?: (sunDir: THREE.Vector3) => void;
-  /** 读取全屏海洋调好的「自定义」参数快照；选「自定义」预设时调用 */
-  getCustomParams?: () => CustomOceanParams | null;
+  /** 需要恢复的自定义海洋参数（在预设之后应用） */
+  params?: OceanParamValues;
+  /**
+   * 是否启用海面层（海面 / 海床 / 水下粒子 / 沙滩裙边 / 水下状态），默认 true。
+   * false 时仅启用海岸的环境层（大气天空 / 体积云 / 太阳 / Post.js 后处理），
+   * 供没有海岸的雨雪天气继承同一套环境系统；53 项参数容器仍完整保留可读写。
+   */
+  seaEnabled?: boolean;
 }
 
 function makeSceneRT(w: number, h: number): THREE.WebGLRenderTarget {
@@ -169,7 +177,6 @@ export class CoastEnvironment {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly onUnderwaterChange: ((underwater: boolean) => void) | undefined;
   private readonly onSunChange: ((sunDir: THREE.Vector3) => void) | undefined;
-  private readonly getCustomParams: (() => CustomOceanParams | null) | undefined;
 
   private readonly root: THREE.Group;
   private readonly sky: Sky;
@@ -187,6 +194,10 @@ export class CoastEnvironment {
   private sunAzimuth = 108;
   private currentPreset = DEFAULT_OCEAN_PRESET;
   private seaLevel = DEFAULT_COAST_SEA_LEVEL;
+  private readonly seaEnabled: boolean;
+  private cloudShadowStrength = 0.5;
+  private gravity = 20;
+  private autoRotate = false;
 
   private width = 1;
   private height = 1;
@@ -221,10 +232,10 @@ export class CoastEnvironment {
     this.renderer = renderer;
     this.onUnderwaterChange = options.onUnderwaterChange;
     this.onSunChange = options.onSunChange;
-    this.getCustomParams = options.getCustomParams;
     this.seaLevel = Number.isFinite(options.seaLevel)
       ? (options.seaLevel as number)
       : DEFAULT_COAST_SEA_LEVEL;
+    this.seaEnabled = options.seaEnabled ?? true;
     this.currentPreset = options.preset ?? DEFAULT_OCEAN_PRESET;
     this.width = Math.max(1, options.width ?? 1);
     this.height = Math.max(1, options.height ?? 1);
@@ -244,7 +255,11 @@ export class CoastEnvironment {
 
     this.root = new THREE.Group();
     this.root.name = 'coast';
-    this.root.add(this.sky.mesh, this.ocean.mesh, this.floor.mesh, this.particles.points);
+    // 无海岸时只挂载环境层（天空），海面 / 海床 / 水下粒子仅作为参数容器保留在内存中
+    this.root.add(this.sky.mesh);
+    if (this.seaEnabled) {
+      this.root.add(this.ocean.mesh, this.floor.mesh, this.particles.points);
+    }
     scene.add(this.root);
 
     // 接管天空与雾：海景用程序化大气与自带距离雾，编辑器渐变天空球 / 雾暂时收起
@@ -266,8 +281,9 @@ export class CoastEnvironment {
 
     this.setCloudsEnabled(true);
     this.setPreset(this.currentPreset);
+    if (options.params) applyOceanParams(options.params, this.makeAccessors());
     this.applySun();
-    this.syncSkirt(scene);
+    if (this.seaEnabled) this.syncSkirt(scene);
   }
 
   // -------------------------------------------------------------------------
@@ -301,22 +317,34 @@ export class CoastEnvironment {
     this.skirtSeaLevel = Number.NaN;
   }
 
-  /** 应用海洋电影预设（太阳 / 水色 / 波浪 / 云 / 后期一起切换）；「自定义」调用全屏海洋快照 */
+  /** 应用海洋电影预设（太阳 / 水色 / 波浪 / 云 / 后期一起切换） */
   setPreset(name: string): void {
     if (this.disposed) return;
-    if (name === CUSTOM_OCEAN_PRESET) {
-      const custom = this.getCustomParams?.();
-      if (custom && applyCustomOceanParams(custom, this.makeApplier())) {
-        this.currentPreset = name;
-      }
-      return;
-    }
     const ok = applyOceanPreset(name, this.makeApplier());
     if (ok) this.currentPreset = name;
   }
 
   getPreset(): string {
     return this.currentPreset;
+  }
+
+  /** 读取上游 52 个可调参数中的某一项（颜色为 #rrggbb） */
+  getOceanParam(id: string): OceanParamValue {
+    const spec = OCEAN_PARAM_BY_ID.get(id);
+    if (!spec) throw new Error(`未知海洋参数：${id}`);
+    return readOceanParam(spec, this.makeAccessors());
+  }
+
+  /** 设置上游 52 个可调参数中的某一项 */
+  setOceanParam(id: string, value: OceanParamValue): void {
+    const spec = OCEAN_PARAM_BY_ID.get(id);
+    if (!spec) throw new Error(`未知海洋参数：${id}`);
+    writeOceanParam(spec, value, this.makeAccessors());
+  }
+
+  /** 读取全部 52 项参数快照（供参数面板回显） */
+  getAllOceanParams(): OceanParamValues {
+    return getAllOceanParams(this.makeAccessors());
   }
 
   isUnderwater(): boolean {
@@ -344,9 +372,11 @@ export class CoastEnvironment {
     this.dt = step;
     this.time += step;
 
+    this.sky.update(camera, this.time);
+    if (!this.seaEnabled) return;
+
     this.ocean.update(this.time, camera);
     this.floor.update(this.time, camera);
-    this.sky.update(camera, this.time);
     this.particles.update(this.time, camera);
     this.syncSkirt(this.scene);
 
@@ -366,7 +396,7 @@ export class CoastEnvironment {
     // 云影与体积云层同步（漂移 / 覆盖率）
     const cu = this.clouds.uniforms;
     if (this.clouds.enabled) {
-      ou.uCloudShadow.value = CLOUD_SHADOW_STRENGTH;
+      ou.uCloudShadow.value = this.cloudShadowStrength;
       ou.uCloudPlaneY.value = cu.uBase.value + cu.uHeight.value * 0.5;
       ou.uCloudScale.value = cu.uNoiseScale.value;
       ou.uCloudCoverage.value = cu.uCoverage.value * (1 - cu.uHeightFalloff.value * 0.5);
@@ -383,15 +413,16 @@ export class CoastEnvironment {
     renderer.setViewport(0, 0, this.width, this.height);
     renderer.setClearColor(OCEAN_CONFIG.deepColor, 1);
 
-    // Pass A：折射背景（水下时跳过；海面隐藏，其余（含建筑 / 地形 / 沙滩）都进折射帧）
-    if (!this.underwater) {
+    // Pass A：折射背景（仅完整海岸且非水下时执行；无海面层时无需折射帧）
+    if (this.seaEnabled && !this.underwater) {
       this.applyPassVisibility(true);
       renderer.setRenderTarget(this.refractionRT);
       renderer.render(scene, camera);
     }
 
-    // Pass B：完整场景（含海面）→ HDR 缓冲
-    this.applyPassVisibility(false);
+    // Pass B：完整场景（含海面，无海岸时仅天空 + 建筑）→ HDR 缓冲
+    if (this.seaEnabled) this.applyPassVisibility(false);
+    else this.sky.mesh.visible = true;
     renderer.setRenderTarget(this.hdrRT);
     renderer.render(scene, camera);
 
@@ -407,7 +438,7 @@ export class CoastEnvironment {
       cameraPos: camera.position,
       sunDir: this.sunDir,
       time: this.time,
-      underwater: this.underwater,
+      underwater: this.seaEnabled && this.underwater,
       surfaceY: this.seaLevel,
       cloudTexture: this.clouds.enabled ? this.clouds.texture : null,
     });
@@ -419,6 +450,10 @@ export class CoastEnvironment {
     this.disposed = true;
 
     this.scene.remove(this.root);
+    // 无海面层时海面对象未挂载，临时收进 root 以便下方统一释放其几何与材质
+    if (!this.seaEnabled) {
+      this.root.add(this.ocean.mesh, this.floor.mesh, this.particles.points);
+    }
     const materials = new Set<THREE.Material>();
     this.root.traverse((obj) => {
       if (
@@ -497,7 +532,7 @@ export class CoastEnvironment {
   //  内部实现
   // -------------------------------------------------------------------------
 
-  private makeApplier(): CustomOceanApplier {
+  private makeApplier(): OceanPresetApplier {
     return {
       setUniform: (group, key, value) => {
         const target = (
@@ -518,13 +553,14 @@ export class CoastEnvironment {
           uniform.value = value;
         }
       },
-      setSun: (el, az) => {
-        this.sunElevation = el;
-        this.sunAzimuth = az;
-        this.applySun();
-      },
-      setCloudEnabled: (on) => this.setCloudsEnabled(on),
+      setSun: (el, az) => this.setSunAngles(el, az),
     };
+  }
+
+  private setSunAngles(el: number, az: number): void {
+    this.sunElevation = el;
+    this.sunAzimuth = az;
+    this.applySun();
   }
 
   private updateSunDir(): void {
@@ -540,6 +576,12 @@ export class CoastEnvironment {
     this.ocean.setSun(this.sunDir);
     this.floor.setSun(this.sunDir);
     this.post.underwaterMat.uniforms.uSunDir.value.copy(this.sunDir);
+    const night = THREE.MathUtils.smoothstep(-this.sunDir.y, 0, 0.31);
+    this.post.underwaterMat.uniforms.uShaftColor.value.setRGB(
+      1.0 - 0.55 * night,
+      0.98 - 0.32 * night,
+      0.9 + 0.10 * night,
+    );
     this.clouds.setSun(this.sunDir);
     // 海洋侧参数一个不动，仅把同一个太阳方向通知编辑器场景光照
     this.onSunChange?.(this.sunDir.clone());
@@ -550,7 +592,42 @@ export class CoastEnvironment {
     const cover = on ? 0.25 : 1.0;
     this.sky.uniforms.uCloudCover.value = cover;
     this.ocean.uniforms.uCloudCover.value = cover;
-    if (!on) this.ocean.uniforms.uCloudShadow.value = 0;
+    this.ocean.uniforms.uCloudShadow.value = on ? this.cloudShadowStrength : 0;
+  }
+
+  /** 全量参数读写适配器（与 OceanScene 共用 oceanParams.ts 的通用逻辑） */
+  private makeAccessors(): OceanParamAccessors {
+    return {
+      uniforms: (group) => {
+        if (group === 'ocean') return this.ocean.uniforms as Record<string, { value: unknown }>;
+        if (group === 'composite') {
+          return this.post.compositeMat.uniforms as Record<string, { value: unknown }>;
+        }
+        if (group === 'underwater') {
+          return this.post.underwaterMat.uniforms as Record<string, { value: unknown }>;
+        }
+        return this.clouds.uniforms as Record<string, { value: unknown }>;
+      },
+      getBloomStreak: () => this.post.bloomStreak,
+      setBloomStreak: (value) => { this.post.bloomStreak = value; },
+      getGravity: () => this.gravity,
+      setGravity: (value) => { this.gravity = value; },
+      getAutoRotate: () => this.autoRotate,
+      setAutoRotate: (value) => { this.autoRotate = value; },
+      getCloudsEnabled: () => this.clouds.enabled,
+      setCloudsEnabled: (value) => this.setCloudsEnabled(value),
+      getCloudShadowStrength: () => this.cloudShadowStrength,
+      setCloudShadowStrength: (value) => {
+        this.cloudShadowStrength = value;
+        this.ocean.uniforms.uCloudShadow.value = this.clouds.enabled ? value : 0;
+      },
+      getSun: () => ({ elevation: this.sunElevation, azimuth: this.sunAzimuth }),
+      setSun: (el, az) => this.setSunAngles(el, az),
+      getSwellLength: () => (2 * Math.PI) / this.ocean.uniforms.uBaseFreq.value,
+      setSwellLength: (value) => {
+        if (value > 0) this.ocean.uniforms.uBaseFreq.value = (2 * Math.PI) / value;
+      },
+    };
   }
 
   /** 把当前折射目标绑到海面 uniform（初始值为 null 的 uniform 需要显式收窄类型） */

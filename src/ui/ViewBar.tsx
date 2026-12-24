@@ -1,5 +1,6 @@
 /**
- * 视图栏：3D / 2D / 分屏、楼层显示模式（幽灵 / 剖面 / 当前层）、材质开关。
+ * 视图栏：3D / 2D / 分屏、楼层显示模式（幽灵 / 剖面 / 当前层）、材质开关、
+ * 以及单一「环境」入口（关 = 默认编辑器，开 = 右侧环境属性面板）。
  */
 import type { LevelDisplayMode, ViewMode } from '../types';
 import styles from './ViewBar.module.css';
@@ -27,8 +28,8 @@ export default function ViewBar(): JSX.Element {
   const setLevelDisplayMode = useEditorStore((state) => state.setLevelDisplayMode);
   const materialsEnabled = useUiStore((state) => state.materialsEnabled);
   const setMaterialsEnabled = useUiStore((state) => state.setMaterialsEnabled);
-  const coastEnabled = useEditorStore((state) => state.coastEnabled);
-  const setCoastEnabled = useEditorStore((state) => state.setCoastEnabled);
+  const environmentEnabled = useEditorStore((state) => state.environmentEnabled);
+  const setEnvironmentEnabled = useEditorStore((state) => state.setEnvironmentEnabled);
   const showToast = useUiStore((state) => state.showToast);
 
   const handleView = (id: ViewMode): void => {
@@ -48,13 +49,14 @@ export default function ViewBar(): JSX.Element {
     showToast(next ? '材质已开启（贴图与反射）' : '已切换为素模（关闭贴图与反射）');
   };
 
-  /** 海岸环境：给编辑器场景四周加上实时海面与沙滩（仅 3D 透视视口可见，非 3D 时自动切回） */
-  const handleToggleCoast = (): void => {
-    const next = !coastEnabled;
-    setCoastEnabled(next);
-    if (next && viewMode !== '3d') handleView('3d');
+  /** 环境总开关：关闭时完全恢复默认编辑器；开启时进入右侧环境属性面板 */
+  const handleToggleEnvironment = (): void => {
+    const next = !environmentEnabled;
+    setEnvironmentEnabled(next);
     showToast(
-      next ? '海岸环境已开启：四周是海与沙滩，可切到「漫游」走到海边下水' : '已关闭海岸环境',
+      next
+        ? '环境已开启：右侧面板可组合海洋 / 雨 / 雪（雨雪互斥，海洋可共存）'
+        : '环境已关闭：已恢复默认编辑器天空与材质',
     );
   };
 
@@ -103,17 +105,17 @@ export default function ViewBar(): JSX.Element {
       </button>
       <button
         type="button"
-        className={`${styles.vb} ${coastEnabled ? styles.vbActive : ''}`}
-        data-action="toggle-coast"
-        aria-pressed={coastEnabled}
+        className={`${styles.vb} ${environmentEnabled ? styles.vbActive : ''}`}
+        data-action="toggle-environment"
+        aria-pressed={environmentEnabled}
         title={
-          coastEnabled
-            ? '当前：海岸环境（实时海面 / 沙滩 / 水下）· 点击关闭'
-            : '海岸环境：在编辑器场景四周生成实时海面与沙滩，可漫游到海边下水'
+          environmentEnabled
+            ? '当前：环境已开启（右侧属性面板可切换海洋 / 雨 / 雪）· 点击关闭恢复默认编辑器'
+            : '环境：开启后接管天空 / 体积云 / 太阳 / 电影后处理，并在右侧提供海洋 / 雨 / 雪参数'
         }
-        onClick={handleToggleCoast}
+        onClick={handleToggleEnvironment}
       >
-        海岸
+        环境
       </button>
       <div className={styles.sep} />
       <button

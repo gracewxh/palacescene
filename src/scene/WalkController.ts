@@ -777,8 +777,9 @@ export class WalkController {
     let terrainY = 0;
     if (st.terrainMesh) {
       const heights = readTerrainHeights(st.terrainMesh.geometry);
-      // 海岸环境：地形外圈是向海床倾斜的沙滩裙边，走出来就能下水
-      terrainY = ed.coastEnabled ? coastGroundY(x, z, heights) : heightAt(x, z, heights);
+      // 环境「海洋」开关开启时：地形外圈是向海床倾斜的沙滩裙边，走出来就能下水
+      const seaOn = ed.environmentEnabled && ed.coastParams.oceanEnabled === true;
+      terrainY = seaOn ? coastGroundY(x, z, heights) : heightAt(x, z, heights);
     }
     const slabs: WalkSlabSurface[] = st.slabs.map((slab) => ({
       level: slab.level,

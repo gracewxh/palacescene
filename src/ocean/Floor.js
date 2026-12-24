@@ -67,6 +67,8 @@ export class Floor {
 
         void main(){
           vec3 sunDir = normalize(uSunDir);
+          vec3 lightDir = oceanLightDir(sunDir);
+          float nightAmt = smoothstep(0.0, 0.31, -sunDir.y);
           vec2 xz = vWorldPos.xz;
 
           // Macro dunes + finer ripples.
@@ -79,24 +81,25 @@ export class Floor {
           vec3 sand = mix(uSandColor2, uSandColor, smoothstep(0.3, 0.75, mottle));
           sand *= 0.8 + 0.2 * fbm(xz * 0.9, 3);
 
-          // Diffuse sun term (softened; most light underwater is ambient).
-          float ndl = clamp(dot(N, sunDir), 0.0, 1.0);
+          // Diffuse sun / moon term (softened; most light underwater is ambient).
+          float ndl = clamp(dot(N, lightDir), 0.0, 1.0);
           float diffuse = 0.45 + 0.55 * ndl;
 
           // Two caustic layers, offset & counter-scrolling, combined sharply.
           float t = uTime * 0.6;
-          vec2 flow = sunDir.xz * uTime * 0.4;
+          vec2 flow = lightDir.xz * uTime * 0.4;
           float c1 = caustics(xz * 0.05 + flow, t);
           float c2 = caustics(xz * 0.085 - flow * 0.7 + 15.0, t * 1.3);
           float caus = min(c1, c2) + 0.35 * c1 * c2;
 
-          // Caustics fade with depth and with the sun sinking.
-          float reach = clamp(uSunDir.y, 0.0, 1.0);
+          // Caustics fade with depth and with the sun sinking (moonlit after dark).
+          float reach = clamp(lightDir.y, 0.0, 1.0) * (1.0 - 0.80 * nightAmt);
           reach *= exp(-uDepth * 0.012);
           caus *= (0.4 + 0.9 * ndl);
 
-          vec3 color = sand * diffuse;
-          color += uCausticColor * caus * (0.9 + 1.6 * reach);
+          vec3 color = sand * diffuse * (1.0 - 0.68 * nightAmt);
+          vec3 causticTint = mix(uCausticColor, vec3(0.45, 0.62, 0.95), nightAmt);
+          color += causticTint * caus * (0.9 + 1.6 * reach);
 
           gl_FragColor = vec4(color, 1.0);
         }

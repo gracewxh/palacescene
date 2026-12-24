@@ -97,8 +97,8 @@ export type ViewMode = (typeof VIEW_MODES)[number];
 export const LEVEL_DISPLAY_MODES = ['ghost', 'section', 'only'] as const;
 export type LevelDisplayMode = (typeof LEVEL_DISPLAY_MODES)[number];
 
-/** 编辑器模式：编辑 / 预览 / 漫游 / 海洋 */
-export const EDITOR_MODES = ['edit', 'preview', 'walk', 'ocean'] as const;
+/** 编辑器模式：编辑 / 预览 / 漫游 */
+export const EDITOR_MODES = ['edit', 'preview', 'walk'] as const;
 export type EditorMode = (typeof EDITOR_MODES)[number];
 
 /** 工具标识（与 Tool.id、工具栏 data-tool 一一对应） */

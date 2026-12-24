@@ -50,6 +50,15 @@ export const NOISE = /* glsl */ `
     }
     return sum;
   }
+
+  // Opposite the sun, kept above the horizon so moonlight can still drive
+  // cloud in-scattering, underwater shafts and sand caustics after sunset.
+  vec3 oceanMoonDir(vec3 sunDir){
+    return normalize(vec3(-sunDir.x, max(-sunDir.y, 0.24), -sunDir.z));
+  }
+  vec3 oceanLightDir(vec3 sunDir){
+    return sunDir.y < 0.0 ? oceanMoonDir(sunDir) : normalize(sunDir);
+  }
 `;
 
 /* Analytic, always-stable atmosphere. Used by the sky dome AND by the ocean
@@ -63,6 +72,89 @@ export const ATMOSPHERE = /* glsl */ `
     float up      = clamp(dir.y, -1.0, 1.0);
     float sunAmt  = max(dot(dir, sunDir), 0.0);
     float sunElev = clamp(sunDir.y, 0.0, 1.0);
+
+    // ---- Twilight → night: deep-blue sky, procedural stars and moon ----
+    // Daylight (sunDir.y >= 0) keeps the exact upstream path below untouched;
+    // night blends in from the horizon (night = 0) to -18° (night = 1).
+    if (sunDir.y < 0.0) {
+      float night = smoothstep(0.0, 0.31, -sunDir.y);
+      vec3 moonDir = oceanMoonDir(sunDir);
+      float moonAmt = max(dot(dir, moonDir), 0.0);
+
+      vec3 zenith  = mix(vec3(0.06, 0.19, 0.52), vec3(0.004, 0.010, 0.032), night);
+      vec3 horizon = mix(vec3(0.44, 0.56, 0.75), vec3(0.020, 0.042, 0.085), night);
+      float h = pow(clamp(1.0 - up, 0.0, 1.0), 2.6);
+      vec3 col = mix(zenith, horizon, h);
+
+      // Last warm band after sunset fades out completely by -18°.
+      vec3 warm = vec3(1.0, 0.56, 0.28);
+      float afterglow = (1.0 - night) * (1.0 - night);
+      col = mix(col, warm * afterglow, h * pow(sunAmt, 2.5) * 0.75 * afterglow);
+      col = mix(col, vec3(0.004, 0.010, 0.020), 1.0 - smoothstep(-0.22, 0.0, up));
+
+      // Three-layer procedural star field: rotated grids + wide jitter break
+      // up the cell regularity (also when reflected on a calm sea surface).
+      if (up > 0.02) {
+        vec2 sph = vec2(atan(dir.z, dir.x) / 6.2831853 + 0.5,
+                        asin(clamp(dir.y, -1.0, 1.0)) / 3.14159265);
+        vec3 stars = vec3(0.0);
+        for (int layer = 0; layer < 3; layer++) {
+          float fl = float(layer);
+          float scale = 140.0 + fl * 110.0;
+          float ang = fl * 1.13;
+          mat2 rot = mat2(cos(ang), -sin(ang), sin(ang), cos(ang));
+          vec2 uv = rot * vec2(sph.x * scale * 2.0, sph.y * scale);
+          vec2 cell = floor(uv);
+          vec2 f = fract(uv) - 0.5;
+          float hStar = hash21(cell + fl * 41.7);
+          float threshold = 0.994 - fl * 0.0015;
+          if (hStar > threshold) {
+            vec2 jitter = (hash22(cell + fl * 19.3) - 0.5) * 0.88;
+            float d = length(f - jitter);
+            float mag = (hStar - threshold) / (1.0 - threshold);
+            float radius = mix(0.035, 0.11, mag * mag) * (1.0 + fl * 0.15);
+            float core = 1.0 - smoothstep(radius * 0.3, radius, d);
+            float halo = exp(-d * d / (radius * radius * 3.0)) * 0.16;
+            vec3 tint = mix(vec3(0.74, 0.85, 1.0), vec3(1.0, 0.92, 0.78),
+                            hash21(cell + 7.3));
+            stars += tint * (core + halo) * (0.22 + 0.95 * mag * mag);
+          }
+        }
+        col += stars * smoothstep(0.02, 0.22, up) * night;
+      }
+
+      // High wispy cirrus under moonlight.
+      if (up > 0.02) {
+        float tc = 2600.0 / max(up, 0.03);
+        vec2 cp2 = dir.xz * tc * 0.00035 + uTime * vec2(0.0035, 0.001);
+        float ci = fbm(vec2(cp2.x * 0.55, cp2.y * 3.2), 4);
+        float cir = smoothstep(0.52, 0.82, ci) * smoothstep(0.02, 0.18, up);
+        vec3 cirCol = mix(vec3(0.06, 0.10, 0.18), vec3(0.16, 0.22, 0.36), pow(moonAmt, 2.0));
+        col = mix(col, cirCol, cir * 0.24 * (0.35 + 0.65 * night));
+      }
+
+      // Drifting cumulus on the same plane, lit by cool moonlight.
+      if (up > 0.04) {
+        float t = 900.0 / max(up, 0.05);
+        vec2 cp = dir.xz * t * 0.0011 + uTime * vec2(0.006, 0.004);
+        float base = fbm(cp, 5);
+        float det  = fbm(cp * 2.9 + 4.0, 4);
+        float density = base * 0.7 + det * 0.3;
+        float cov = smoothstep(0.48, 0.66, density) * uCloudCover;
+        cov *= smoothstep(0.05, 0.26, up);
+        float shade = smoothstep(0.46, 0.82, density);
+        vec3 cloudDark = mix(vec3(0.10, 0.14, 0.22), vec3(0.020, 0.035, 0.065), night);
+        vec3 cloudLit  = mix(vec3(0.22, 0.26, 0.34), vec3(0.10, 0.15, 0.26), night);
+        vec3 cloudCol = mix(cloudDark, cloudLit, shade * (0.30 + 0.70 * pow(moonAmt, 2.0)));
+        col = mix(col, cloudCol, cov);
+      }
+
+      float moonGlow = pow(moonAmt, 40.0) * 0.08 + pow(moonAmt, 600.0) * 0.30;
+      col += vec3(0.55, 0.68, 0.92) * moonGlow * night;
+      float moonDisk = smoothstep(0.99972, 0.99984, moonAmt);
+      col += vec3(0.85, 0.92, 1.0) * moonDisk * 5.0 * night;
+      return max(col, vec3(0.0));
+    }
 
     // Rayleigh-style gradient: a genuinely blue sky so that water reflections
     // read as ocean-blue rather than washing out to white haze.

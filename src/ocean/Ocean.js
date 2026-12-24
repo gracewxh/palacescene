@@ -244,9 +244,12 @@ export class Ocean {
         }
 
         void main(){
-          vec3 sunDir = normalize(uSunDir);
+          vec3 sunDir = normalize(uSunDir);          // true sun: drives atmosphere night branch
+          vec3 lightDir = oceanLightDir(sunDir);     // sun by day, opposing moon by night
+          float nightAmt = smoothstep(0.0, 0.31, -sunDir.y);
           vec3 V = normalize(cameraPosition - vWorldPos);
           float sunElev = clamp(sunDir.y, 0.0, 1.0);
+          float lightElev = sunDir.y < 0.0 ? 0.14 * clamp(lightDir.y, 0.0, 1.0) : sunElev;
           float dist = length(cameraPosition - vWorldPos);
 
           // Base Gerstner normal + three scrolling ripple cascades (coarse →
@@ -273,7 +276,7 @@ export class Ocean {
           if (!underwater){
             // ================= ABOVE WATER =================
             // Moving cloud shadows — big soft patches drifting across the sea.
-            cs = cloudShadowAmt(vWorldPos, sunDir);
+            cs = cloudShadowAmt(vWorldPos, sunDir) * (1.0 - 0.85 * nightAmt);
             // Jitter the reflection normal with faded high-frequency sparkle so
             // the reflected sun shatters into moving glitter instead of a solid
             // streak (very visible on calm water at a low sunset sun).
@@ -319,19 +322,20 @@ export class Ocean {
 
             // Subsurface translucency: a subtle glow through thin, back-lit
             // crests only — kept gentle so it never washes the sea cyan.
-            float back  = pow(max(dot(V, -sunDir), 0.0), 4.0);
+            float back  = pow(max(dot(V, -lightDir), 0.0), 4.0);
             float crest = smoothstep(0.4, 1.8, vHeight) * max(N.y, 0.0);
-            color += uSSSColor * back * crest * sunElev * uSSSStrength * (1.0 - cs * 0.85);
+            color += uSSSColor * back * crest * lightElev * uSSSStrength * (1.0 - cs * 0.85);
 
-            // GGX sun glints: physically-shaped sparkle whose size follows the
-            // micro-roughness; slightly rougher in the distance so the horizon
+            // GGX sun / moon glints: physically-shaped sparkle whose size follows
+            // the micro-roughness; slightly rougher in the distance so the horizon
             // reads as a soft streak instead of aliasing fireflies.
-            vec3 H = normalize(V + sunDir);
+            vec3 H = normalize(V + lightDir);
             float rough = clamp(uRoughness + (1.0 - detFade) * 0.10, 0.02, 0.6);
             float D = dggx(max(dot(N, H), 0.0), rough * rough);
             float fh = fresnelF(max(dot(H, V), 0.0), 0.02);
-            float sunNoL = max(dot(Ns, sunDir), 0.0);
-            color += vec3(1.0, 0.94, 0.82) * D * fh * sunNoL * 3.0 * sunElev * (1.0 - cs * 0.9);
+            float sunNoL = max(dot(Ns, lightDir), 0.0);
+            vec3 glintTint = mix(vec3(1.0, 0.94, 0.82), vec3(0.62, 0.76, 1.0), nightAmt);
+            color += glintTint * D * fh * sunNoL * 3.0 * lightElev * (1.0 - cs * 0.9);
 
           } else {
             // ============ SEEN FROM BELOW (Snell's window) ============
@@ -424,7 +428,7 @@ export class Ocean {
           // Gentle bubble breakup; thin foam is translucent (water shows through).
           // Foam is diffuse — shade it with the sun so it has form, not flat white.
           float bubbles = 0.74 + 0.34 * fbm(fp * 4.5 - flow, 3);
-          float foamLight = 0.55 + 0.5 * max(dot(Ns, sunDir), 0.0);
+          float foamLight = 0.55 + 0.5 * max(dot(Ns, lightDir), 0.0);
           vec3 foamCol = uFoamColor * bubbles * foamLight;
           float density = smoothstep(0.05, 0.75, foam);
           foamCol = mix(mix(color, uFoamColor, 0.5), foamCol, density);

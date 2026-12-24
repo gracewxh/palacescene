@@ -21,10 +21,14 @@ import { FloatingBodies } from './FloatingBodies.js';
 import { Clouds } from './Clouds.js';
 import { DEFAULT_OCEAN_PRESET, applyOceanPreset } from './presets';
 import {
-  customParamsFromState,
-  type CustomOceanApplier,
-  type CustomOceanParams,
-} from './customOceanParams';
+  OCEAN_PARAM_BY_ID,
+  getAllOceanParams,
+  readOceanParam,
+  writeOceanParam,
+  type OceanParamAccessors,
+  type OceanParamValue,
+  type OceanParamValues,
+} from './oceanParams';
 
 const FLOOR_DEPTH = 22;
 
@@ -112,7 +116,7 @@ export class OceanScene {
   private readonly sunDir = new THREE.Vector3();
   private sunElevation = 22;
   private sunAzimuth = 108;
-  private readonly cloudShadowStrength = 0.5;
+  private cloudShadowStrength = 0.5;
 
   private width = 1;
   private height = 1;
@@ -275,14 +279,9 @@ export class OceanScene {
     };
   }
 
-  /** 当前太阳角 / 波浪 / 水体 / 云 / 后期的快照，供海岸「自定义」预设调用 */
-  getCustomParams(): CustomOceanParams {
-    return customParamsFromState(this.getUiState(), this.currentPreset);
-  }
-
   /** 应用一套预设（太阳 / 水色 / 波浪 / 云 / 后期一起切换） */
   setPreset(name: string): void {
-    const applier: CustomOceanApplier = {
+    const ok = applyOceanPreset(name, {
       setUniform: (group, key, value) => {
         const target = (
           group === 'ocean'
@@ -307,9 +306,7 @@ export class OceanScene {
         this.sunAzimuth = az;
         this.applySun();
       },
-      setCloudEnabled: (on) => this.setCloudsEnabled(on),
-    };
-    const ok = applyOceanPreset(name, applier);
+    });
     if (ok) this.currentPreset = name;
   }
 
@@ -356,6 +353,25 @@ export class OceanScene {
 
   setAutoRotate(enabled: boolean): void {
     this.controls.autoRotate = enabled;
+  }
+
+  /** 读取上游 52 个可调参数中的某一项（颜色为 #rrggbb） */
+  getOceanParam(id: string): OceanParamValue {
+    const spec = OCEAN_PARAM_BY_ID.get(id);
+    if (!spec) throw new Error(`未知海洋参数：${id}`);
+    return readOceanParam(spec, this.makeAccessors());
+  }
+
+  /** 设置上游 52 个可调参数中的某一项 */
+  setOceanParam(id: string, value: OceanParamValue): void {
+    const spec = OCEAN_PARAM_BY_ID.get(id);
+    if (!spec) throw new Error(`未知海洋参数：${id}`);
+    writeOceanParam(spec, value, this.makeAccessors());
+  }
+
+  /** 读取全部 52 项参数快照（供参数面板回显） */
+  getAllOceanParams(): OceanParamValues {
+    return getAllOceanParams(this.makeAccessors());
   }
 
   /** 平滑移动相机与观察目标到指定高度（负值即潜入水下） */
@@ -513,7 +529,42 @@ export class OceanScene {
     const cover = on ? 0.25 : 1.0;
     this.sky.uniforms.uCloudCover.value = cover;
     this.ocean.uniforms.uCloudCover.value = cover;
-    if (!on) this.ocean.uniforms.uCloudShadow.value = 0;
+    this.ocean.uniforms.uCloudShadow.value = on ? this.cloudShadowStrength : 0;
+  }
+
+  /** 全量参数读写适配器（与 CoastEnvironment 共用 oceanParams.ts 的通用逻辑） */
+  private makeAccessors(): OceanParamAccessors {
+    return {
+      uniforms: (group) => {
+        if (group === 'ocean') return this.ocean.uniforms as Record<string, { value: unknown }>;
+        if (group === 'composite') {
+          return this.post.compositeMat.uniforms as Record<string, { value: unknown }>;
+        }
+        if (group === 'underwater') {
+          return this.post.underwaterMat.uniforms as Record<string, { value: unknown }>;
+        }
+        return this.clouds.uniforms as Record<string, { value: unknown }>;
+      },
+      getBloomStreak: () => this.post.bloomStreak,
+      setBloomStreak: (value) => { this.post.bloomStreak = value; },
+      getGravity: () => this.bodies.gravity,
+      setGravity: (value) => { this.bodies.gravity = value; },
+      getAutoRotate: () => this.controls.autoRotate,
+      setAutoRotate: (value) => { this.controls.autoRotate = value; },
+      getCloudsEnabled: () => this.clouds.enabled,
+      setCloudsEnabled: (value) => this.setCloudsEnabled(value),
+      getCloudShadowStrength: () => this.cloudShadowStrength,
+      setCloudShadowStrength: (value) => {
+        this.cloudShadowStrength = value;
+        this.ocean.uniforms.uCloudShadow.value = this.clouds.enabled ? value : 0;
+      },
+      getSun: () => ({ elevation: this.sunElevation, azimuth: this.sunAzimuth }),
+      setSun: (el, az) => this.setSun(el, az),
+      getSwellLength: () => (2 * Math.PI) / this.ocean.uniforms.uBaseFreq.value,
+      setSwellLength: (value) => {
+        if (value > 0) this.ocean.uniforms.uBaseFreq.value = (2 * Math.PI) / value;
+      },
+    };
   }
 
   private bindCanvasEvents(): void {

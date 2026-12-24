@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { COMFORT_LIGHTING } from './envLighting';
-import { editorSunFromOceanSun, oceanSunDirection } from './coastSun';
+import {
+  editorSunFromOceanSun,
+  oceanMoonDirection,
+  oceanNightFactor,
+  oceanSunDirection,
+} from './coastSun';
 import { applyOceanPreset, OCEAN_PRESETS } from '../ocean/presets';
 import { CoastEnvironment } from '../ocean/CoastEnvironment';
 
@@ -92,5 +97,60 @@ describe('海岸共享太阳：海洋 sunDir → 编辑器场景光照', () => {
 
     coast.dispose();
     expect(scene.fog).not.toBeNull();
+  });
+
+  it('夜间分支：太阳落到地平线以下后转为冷蓝月光，主光 / 补光 / 环境光同步衰减', () => {
+    const sunset = editorSunFromOceanSun(oceanSunDirection(0, 250), SUN_DISTANCE);
+    const dusk = editorSunFromOceanSun(oceanSunDirection(-3, 250), SUN_DISTANCE);
+    const night = editorSunFromOceanSun(oceanSunDirection(-18, 250), SUN_DISTANCE);
+    const midnight = editorSunFromOceanSun(oceanSunDirection(-60, 250), SUN_DISTANCE);
+
+    // 月亮方向始终在地平线以上，且与太阳水平方向相反
+    for (const mapped of [dusk, night, midnight]) {
+      expect(mapped.position.y).toBeGreaterThan(0);
+      expect(mapped.position.length()).toBeCloseTo(SUN_DISTANCE, 6);
+    }
+    const moon = oceanMoonDirection(oceanSunDirection(-18, 250));
+    expect(night.position.clone().normalize().distanceTo(moon)).toBeLessThan(1e-6);
+
+    // 余晖 → 月光：亮度单调下降，色温从暖橙转冷蓝
+    expect(sunset.intensity).toBeGreaterThan(dusk.intensity);
+    expect(dusk.intensity).toBeGreaterThan(night.intensity);
+    expect(night.intensity).toBeCloseTo(0.10, 3);
+    expect(night.color.b).toBeGreaterThan(night.color.r);
+    expect(night.hemiIntensity).toBeLessThan(dusk.hemiIntensity);
+    expect(night.ambientIntensity).toBeLessThan(sunset.ambientIntensity * 0.3);
+    expect(night.fillIntensity).toBeLessThan(sunset.fillIntensity * 0.3);
+    expect(night.envIntensity).toBeLessThan(sunset.envIntensity * 0.3);
+    expect(midnight.intensity).toBeCloseTo(night.intensity, 3);
+    expect(oceanNightFactor(oceanSunDirection(-18, 250))).toBeCloseTo(1, 3);
+    expect(oceanNightFactor(oceanSunDirection(0, 250))).toBeCloseTo(0, 3);
+  });
+
+  it('through CoastEnvironment.setOceanParam 太阳高度可以为负值并回调同一方向', () => {
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 8000);
+    const renderer = {
+      getClearColor: (c: THREE.Color) => c.setHex(0x000000),
+      getClearAlpha: () => 1,
+      setClearColor: () => {},
+      setRenderTarget: () => {},
+      setScissorTest: () => {},
+    } as unknown as THREE.WebGLRenderer;
+    const sunDirs: THREE.Vector3[] = [];
+    const coast = new CoastEnvironment(scene, renderer, camera, {
+      preset: 'Tropical Noon',
+      seaEnabled: false,
+      onSunChange: (dir) => sunDirs.push(dir.clone()),
+    });
+    coast.setOceanParam('sunElevation', -30);
+    expect(sunDirs[sunDirs.length - 1].distanceTo(oceanSunDirection(-30, 125))).toBeLessThan(1e-6);
+    const clouds = coast as unknown as {
+      clouds: { material: { uniforms: { uSunColor: { value: THREE.Color } } } };
+    };
+    expect(clouds.clouds.material.uniforms.uSunColor.value.b).toBeGreaterThan(
+      clouds.clouds.material.uniforms.uSunColor.value.r,
+    );
+    coast.dispose();
   });
 });

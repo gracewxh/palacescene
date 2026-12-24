@@ -296,16 +296,6 @@ export default function Navbar(): JSX.Element {
           >
             漫游
           </button>
-          <button
-            type="button"
-            className={modeClass('ocean', styles.seg)}
-            data-mode="ocean"
-            aria-pressed={mode === 'ocean'}
-            title="海洋场景：全屏实时海景（Gerstner 波浪 / 体积云 / 水下），ESC 返回编辑器"
-            onClick={() => setMode(mode === 'ocean' ? 'edit' : 'ocean')}
-          >
-            海洋
-          </button>
         </div>
       </div>
       <div className={styles.right}>

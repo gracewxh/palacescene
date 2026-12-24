@@ -37,20 +37,6 @@
   cursor: grabbing;
 }
 
-/* 海洋场景懒加载占位 */
-.oceanLoading {
-  position: fixed;
-  inset: 0;
-  z-index: 80;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: #041018;
-  color: #bfe7f4;
-  font-size: 13px;
-  letter-spacing: 0.5px;
-}
-
 /* 预览模式唯一的出口提示（不是编辑 UI，只是 ESC 说明 + 退出按钮） */
 .previewExit {
   position: absolute;

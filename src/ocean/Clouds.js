@@ -88,6 +88,13 @@ export class Clouds {
                       uLightStepSize, uAniso, uAmbient, uSunStrength;
         varying vec2 vUv;
 
+        vec3 oceanMoonDir(vec3 sunDir){
+          return normalize(vec3(-sunDir.x, max(-sunDir.y, 0.24), -sunDir.z));
+        }
+        vec3 oceanLightDir(vec3 sunDir){
+          return sunDir.y < 0.0 ? oceanMoonDir(sunDir) : normalize(sunDir);
+        }
+
         float hash13(vec3 p) {
           p = fract(p * 0.3183099 + 0.1);
           p *= 17.0;
@@ -200,7 +207,7 @@ export class Clouds {
 
           float span = tF - tN;
           float stepLen = span / uSteps;
-          vec3 L = normalize(uSunDir);
+          vec3 L = oceanLightDir(uSunDir);
           float cosT = dot(rd, L);
 
           // Phase per multi-scatter octave (precomputed per ray): a sharp
@@ -328,6 +335,27 @@ export class Clouds {
     const el = Math.max(sunDir.y, 0.0);
     const u = this.material.uniforms;
     u.uSunDir.value.copy(sunDir);
+    if (sunDir.y < 0.0) {
+      // Twilight → moonlit blue-grey clouds; dimmed to moonlight scale while
+      // keeping uSunStrength / uAmbient meaningful for user tuning.
+      const night = THREE.MathUtils.smoothstep(-sunDir.y, 0.0, 0.31);
+      u.uSunColor.value.setRGB(
+        0.38 * (1.0 - night) + 0.055 * night,
+        0.34 * (1.0 - night) + 0.075 * night,
+        0.42 * (1.0 - night) + 0.135 * night,
+      );
+      u.uFogColor.value.setRGB(
+        0.28 * (1.0 - night) + 0.020 * night,
+        0.32 * (1.0 - night) + 0.032 * night,
+        0.42 * (1.0 - night) + 0.060 * night,
+      );
+      u.uHazeColor.value.setRGB(
+        0.55 * (1.0 - night) + 0.025 * night,
+        0.42 * (1.0 - night) + 0.045 * night,
+        0.38 * (1.0 - night) + 0.090 * night,
+      );
+      return;
+    }
     // lit tops: orange near the horizon → warm white overhead
     u.uSunColor.value.setRGB(1.0, 0.55 + 0.4 * el, 0.32 + 0.6 * el);
     // shadowed bodies: cool blue-grey, a touch darker at low sun
