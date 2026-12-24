@@ -1,0 +1,52 @@
+{
+  "name": "pascal-editor",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Pascal Editor 重构版 — Blender 风格建筑 / 地形场景编辑器",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "eslint . --ext .ts,.tsx",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test:e2e": "playwright test",
+    "assets:building": "node scripts/migrate-building-assets.mjs",
+    "assets:fix-samplers": "node scripts/fix-solid-asset-samplers.mjs",
+    "shot:building": "node scripts/shot-building.mjs"
+  },
+  "dependencies": {
+    "@react-three/drei": "9.122.0",
+    "@react-three/fiber": "8.18.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "three": "0.186.1",
+    "three-bvh-csg": "0.0.18",
+    "three-mesh-bvh": "0.8.3",
+    "three-stdlib": "^2.36.1",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^22.20.8",
+    "@types/react": "^18.3.33",
+    "@types/react-dom": "^18.3.7",
+    "@types/three": "^0.186.0",
+    "@typescript-eslint/eslint-plugin": "^8.76.0",
+    "@typescript-eslint/parser": "^8.76.0",
+    "@vitejs/plugin-react": "^4.7.0",
+    "eslint": "^8.57.1",
+    "eslint-config-prettier": "^9.1.2",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "eslint-plugin-react-refresh": "^0.4.26",
+    "jsdom": "^31.3.0",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3",
+    "vite": "^5.4.21",
+    "vitest": "^3.2.7"
+  }
+}

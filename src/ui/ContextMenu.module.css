@@ -1,0 +1,39 @@
+.menu {
+  position: fixed;
+  min-width: 96px;
+  background: #1c1c1c;
+  border: 1px solid #3a3a3a;
+  border-radius: 8px;
+  padding: 4px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+  z-index: 90;
+}
+
+.item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  color: #eaeaea;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.item:hover {
+  background: #2f2f2f;
+  color: #f59e0b;
+}
+
+.danger {
+  color: #ff9c9c;
+}
+
+.disabled,
+.disabled:hover {
+  color: #5a5a5a;
+  background: transparent;
+  cursor: not-allowed;
+}

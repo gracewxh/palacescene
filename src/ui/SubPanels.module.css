@@ -1,0 +1,226 @@
+.subPanel {
+  top: 62px;
+  left: 250px;
+  width: 186px;
+  padding: 8px;
+}
+
+.wide {
+  width: 196px;
+}
+
+.modeList {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.modeItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: #cfcfcf;
+  text-align: left;
+}
+
+.modeItem small {
+  color: #7c7c7c;
+  font-size: 10px;
+}
+
+.modeItem:hover {
+  background: #272727;
+}
+
+.modeItemActive,
+.modeItemActive:hover {
+  background: #2a2a2a;
+  color: #fff;
+  box-shadow: inset 0 0 0 1px #3d3d3d;
+}
+
+.snapLine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-top: 1px solid #2c2c2c;
+  font-size: 11px;
+  color: #9a9a9a;
+}
+
+.snapLine b {
+  color: #e6e6e6;
+  font-weight: 500;
+}
+
+.snapLinePlain {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 0;
+  padding-bottom: 2px;
+}
+
+.range {
+  margin: 2px 0 9px;
+}
+
+/* 屋顶面板 */
+.roofGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+}
+
+.roofGrid .modeItem {
+  justify-content: center;
+  padding: 6px 4px;
+  font-size: 11.5px;
+}
+
+.roofGridSpaced {
+  margin: 2px 0 4px;
+}
+
+.roofGridTop {
+  margin: 2px 0 2px;
+}
+
+.span2 {
+  grid-column: span 2;
+}
+
+.roofMats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 2px 0 4px;
+}
+
+.roofMat {
+  height: 30px;
+  border-radius: 5px;
+  border: 1px solid #3a3a3a;
+  background-size: cover;
+  background-position: center;
+  font-size: 10px;
+  color: #e2e2e2;
+  text-shadow: 0 1px 2px #000;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0 0 2px;
+  line-height: 1.15;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.roofMat:hover {
+  border-color: #5a5a5a;
+}
+
+.roofMatActive,
+.roofMatActive:hover {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.roofTip {
+  font-size: 10.5px;
+  color: #8a8a8a;
+  line-height: 1.6;
+  padding: 6px 2px 0;
+  border-top: 1px solid #2c2c2c;
+  margin-top: 8px;
+}
+
+.roofTip b {
+  color: #cfcfcf;
+  font-weight: 500;
+}
+
+/* 地面绘制：贴图导入 */
+.gpTexBlock {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gpTexLine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gpUpload {
+  flex: 1;
+  width: auto;
+  margin: 0;
+  padding: 6px;
+  border: 1px dashed #4a4a4a;
+  border-radius: 6px;
+  background: transparent;
+  color: #bdbdbd;
+  font-size: 11px;
+}
+
+.gpUpload:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: transparent;
+}
+
+.gpUploadOn {
+  border-style: solid;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.gpReset {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid #4a4a4a;
+  border-radius: 6px;
+  background: transparent;
+  color: #bdbdbd;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.gpReset:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: transparent;
+}
+
+.gpTexState {
+  font-size: 10.5px;
+  color: #8d8d8d;
+  line-height: 1.4;
+  word-break: break-all;
+}
+
+.hiddenInput {
+  display: none;
+}
+
+@media (max-width: 1280px) {
+  .subPanel {
+    top: 62px;
+  }
+}
+
+@media (max-width: 900px) {
+  .subPanel {
+    top: 118px;
+    left: 182px;
+  }
+}

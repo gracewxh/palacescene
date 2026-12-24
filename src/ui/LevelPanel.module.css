@@ -1,0 +1,133 @@
+.levels {
+  top: 62px;
+  left: 80px;
+  width: 158px;
+}
+
+.wallHeightSetup {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  padding: 5px 8px;
+  background: #1f1f1f;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.locked {
+  background: #1b1b1b;
+  border-color: #262626;
+  cursor: not-allowed;
+}
+
+.whLabel {
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+  user-select: none;
+  white-space: nowrap;
+  flex: none;
+}
+
+.locked .whLabel {
+  color: #5c5c5c;
+}
+
+.heightSelect {
+  width: auto;
+  flex: 0 0 auto;
+  min-width: 56px;
+  height: 23px;
+  padding: 0 4px;
+  background: #262626;
+  border-color: #3a3a3a;
+  border-radius: 5px;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.heightSelect:hover {
+  border-color: #4d4d4d;
+}
+
+.heightSelect:disabled {
+  color: #6f6f6f;
+  background: #1b1b1b;
+  border-color: #282828;
+  cursor: not-allowed;
+}
+
+.levelItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: #d6d6d6;
+  text-align: left;
+}
+
+.levelItem:hover {
+  background: #272727;
+}
+
+.levelActive,
+.levelActive:hover {
+  background: #2a2a2a;
+  color: #fff;
+}
+
+.dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #4a4a4a;
+  flex: none;
+}
+
+.levelActive .dot {
+  background: var(--accent);
+}
+
+.levelAdd {
+  margin-top: 4px;
+  width: 100%;
+  padding: 5px;
+  border: 1px dashed #3a3a3a;
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+.levelAdd:hover {
+  color: #fff;
+  border-color: #555;
+  background: #232323;
+}
+
+.levelAdd:disabled,
+.levelAdd:disabled:hover {
+  color: #5c5c5c;
+  border-color: #2a2a2a;
+  background: transparent;
+  cursor: not-allowed;
+}
+
+.levelDelete:hover {
+  color: #ff9c9c;
+  border-color: #7a3939;
+}
+
+@media (max-width: 1280px) {
+  .levels {
+    top: 62px;
+  }
+}
+
+@media (max-width: 900px) {
+  .levels {
+    top: 62px;
+    left: 12px;
+  }
+}
