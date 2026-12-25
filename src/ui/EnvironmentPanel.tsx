@@ -1,11 +1,13 @@
 /**
  * 右侧统一环境属性面板（由视图栏「环境」入口控制显隐）：
  * 顶部「海洋 / 雨 / 雪」三项模式开关：雨与雪互斥，海洋可与雨 / 雪共存；
+ * 24 小时太阳轨迹（东升 → 南中 → 西落 → 北夜，360°/24h，可拖动或自动播放）；
  * 下方海洋预设 / 海平面 / 站在海边，以及全部 104 项环境参数（海洋 53 + 雨雪 51）。
  *
  * 关闭「环境」即恢复默认编辑器；开启后天空 / 体积云 / 太阳 / 电影后处理统一继承环境层，
  * 不单独设定第二套天气光照与后处理。
  */
+import { useCallback, useEffect, useState } from 'react';
 import styles from './EnvironmentPanel.module.css';
 import OceanParamsPanel from './OceanParamsPanel';
 import {
@@ -14,7 +16,13 @@ import {
   ENV_PARAM_GROUPS,
   ENV_PARAMS,
 } from '../ocean/environmentParams';
-import type { OceanParamValue, OceanParamValues } from '../ocean/oceanParams';
+import { DEFAULT_OCEAN_PARAMS, type OceanParamValue, type OceanParamValues } from '../ocean/oceanParams';
+import {
+  compassDirectionLabel,
+  formatSolarHour,
+  hourFromAzimuth,
+  solarAnglesAtHour,
+} from '../ocean/solarPath';
 import { OCEAN_PRESET_NAMES } from '../ocean/presets';
 import { COAST_SEA_LEVEL_MAX, COAST_SEA_LEVEL_MIN } from '../scene/coastGround';
 import { moveCameraToShore } from '../scene/shoreView';
@@ -30,14 +38,42 @@ export default function EnvironmentPanel(): JSX.Element | null {
   const setCoastParam = useEditorStore((state) => state.setCoastParam);
   const underwater = useUiStore((state) => state.coastUnderwater);
   const showToast = useUiStore((state) => state.showToast);
+  const [solarPlaying, setSolarPlaying] = useState(false);
+  const [solarSpeed, setSolarSpeed] = useState(1);
 
   const enabled = useEditorStore((state) => state.environmentEnabled);
+  const applySolarHour = useCallback(
+    (hour: number): void => {
+      const { elevation, azimuth } = solarAnglesAtHour(hour);
+      setCoastParam('sunAzimuth', azimuth);
+      setCoastParam('sunElevation', elevation);
+    },
+    [setCoastParam],
+  );
+
+  // 自动播放：按真实时间推进 24 小时太阳轨迹（1~4 模拟小时/秒）
+  useEffect(() => {
+    if (!enabled || !solarPlaying) return;
+    let last = performance.now();
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      const dt = (now - last) / 1000;
+      last = now;
+      const current = useEditorStore.getState().coastParams;
+      const az = Number(current.sunAzimuth ?? DEFAULT_OCEAN_PARAMS.sunAzimuth);
+      applySolarHour(hourFromAzimuth(az) + dt * solarSpeed);
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [enabled, solarPlaying, solarSpeed, applySolarHour]);
+
   if (!enabled) return null;
 
   const values: OceanParamValues = { ...DEFAULT_ENV_PARAMS, ...coastParams };
   const oceanEnabled = values.oceanEnabled === true;
   const snowEnabled = values.snowEnabled === true;
   const rainEnabled = values.rainEnabled === true;
+  const solarAzimuth = Number(values.sunAzimuth ?? DEFAULT_OCEAN_PARAMS.sunAzimuth);
+  const solarHour = hourFromAzimuth(solarAzimuth);
 
   const handleGoShore = (): void => {
     moveCameraToShore();
@@ -105,6 +141,55 @@ export default function EnvironmentPanel(): JSX.Element | null {
         </button>
       </div>
 
+      <div className={styles.solarBar}>
+        <div className={styles.solarHead}>
+          <span className={styles.solarTitle}>24 小时太阳轨迹</span>
+          <b className={styles.solarTime} data-solar-time>
+            {formatSolarHour(solarHour)} · {compassDirectionLabel(solarAzimuth)}
+          </b>
+          <button
+            type="button"
+            className={`${styles.solarPlay} ${solarPlaying ? styles.solarPlayActive : ''}`}
+            data-solar-play
+            aria-pressed={solarPlaying}
+            title={solarPlaying ? '暂停昼夜播放' : '自动播放 24 小时昼夜循环'}
+            onClick={() => setSolarPlaying((v) => !v)}
+          >
+            {solarPlaying ? '暂停' : '播放'}
+          </button>
+          <select
+            className={styles.solarSpeed}
+            data-solar-speed
+            aria-label="昼夜播放速度"
+            value={solarSpeed}
+            onChange={(e) => setSolarSpeed(Number(e.target.value))}
+          >
+            <option value={0.5}>0.5×</option>
+            <option value={1}>1×</option>
+            <option value={2}>2×</option>
+            <option value={4}>4×</option>
+          </select>
+        </div>
+        <input
+          type="range"
+          className={styles.solarRange}
+          data-solar-hour
+          aria-label="24 小时太阳轨迹"
+          min={0}
+          max={24}
+          step={0.05}
+          value={solarHour}
+          onChange={(event) => applySolarHour(Number(event.target.value))}
+        />
+        <div className={styles.solarScale}>
+          <span>00 北</span>
+          <span>06 东升</span>
+          <span>12 南中</span>
+          <span>18 西落</span>
+          <span>24 北</span>
+        </div>
+      </div>
+
       {oceanEnabled && (
         <div className={styles.oceanBar}>
           <label className={styles.field}>
@@ -158,7 +243,7 @@ export default function EnvironmentPanel(): JSX.Element | null {
       </div>
       <div className={styles.note}>
         雨与雪互斥，海洋可与雨 / 雪共存；未开启海洋时仅启用环境层（天空 / 体积云 / 太阳 / 后期），
-        标注「仅海岸」的分组不生效。2D / 分屏视图下自动关闭环境。
+        标注「仅海岸」的分组不生效。时间滑块按东升南中西落驱动太阳，也可直接微调下方高度 / 方位。
       </div>
     </div>
   );

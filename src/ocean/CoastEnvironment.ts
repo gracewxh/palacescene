@@ -27,6 +27,7 @@ import {
   DEFAULT_COAST_SEA_LEVEL,
   coastGroundY,
 } from '../scene/coastGround';
+import { compassSunDirection } from './solarPath';
 import {
   TERRAIN_COLS,
   TERRAIN_SEG,
@@ -564,10 +565,8 @@ export class CoastEnvironment {
   }
 
   private updateSunDir(): void {
-    const el = THREE.MathUtils.degToRad(this.sunElevation);
-    const az = THREE.MathUtils.degToRad(this.sunAzimuth);
-    const h = Math.cos(el);
-    this.sunDir.set(Math.cos(az) * h, Math.sin(el), Math.sin(az) * h).normalize();
+    // 罗盘方位：0°=北(+Z)、90°=东(+X)、180°=南(-Z)、270°=西(-X)
+    this.sunDir.copy(compassSunDirection(this.sunElevation, this.sunAzimuth));
   }
 
   private applySun(): void {

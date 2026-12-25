@@ -212,3 +212,73 @@ test('环境·夜间：太阳高度下探到 -90° 自动进入夜景，与雨�
   await expect(panel).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('环境·24 小时太阳轨迹：东升 → 南中 → 西落 → 北夜，360° 且可自动播放', async ({ page }) => {
+  test.setTimeout(150_000);
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
+  });
+
+  await page.goto('/');
+  await page.locator('[data-action="toggle-environment"]').click();
+  const panel = page.locator('[data-panel="environment"]');
+  await expect(panel).toBeVisible();
+  await page.waitForTimeout(1000);
+
+  const hour = panel.locator('[data-solar-hour]');
+  const time = panel.locator('[data-solar-time]');
+  const az = panel.locator('[data-ocean-param="sunAzimuth"] input[type="range"]');
+  const el = panel.locator('[data-ocean-param="sunElevation"] input[type="range"]');
+
+  const setHour = async (value: string): Promise<void> => {
+    await hour.evaluate((node, v) => {
+      const input = node as HTMLInputElement;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(input, v);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }, value);
+    await expect(hour).toHaveValue(value);
+  };
+
+  await setHour('6');
+  await expect(time).toContainText('06:00');
+  await expect(time).toContainText('东');
+  await expect(az).toHaveValue('90');
+  await expect(el).toHaveValue('0');
+
+  await setHour('12');
+  await expect(time).toContainText('12:00');
+  await expect(time).toContainText('南');
+  await expect(az).toHaveValue('180');
+  await expect(el).toHaveValue('62');
+
+  await setHour('18');
+  await expect(time).toContainText('18:00');
+  await expect(time).toContainText('西');
+  await expect(az).toHaveValue('270');
+  await expect(el).toHaveValue('0');
+
+  await setHour('0');
+  await expect(time).toContainText('00:00');
+  await expect(time).toContainText('北');
+  await expect(az).toHaveValue('0');
+  await expect(el).toHaveValue('-62');
+  await page.waitForTimeout(800);
+
+  // 自动播放：1 小时后时间前进
+  await panel.locator('[data-solar-speed]').selectOption('4');
+  await panel.locator('[data-solar-play]').click();
+  await expect(panel.locator('[data-solar-play]')).toHaveAttribute('aria-pressed', 'true');
+  await page.waitForTimeout(900);
+  await panel.locator('[data-solar-play]').click();
+  const advanced = Number(await hour.inputValue());
+  expect(advanced).toBeGreaterThan(0.5);
+  expect(advanced).toBeLessThan(24);
+
+  await page.locator('[data-action="toggle-environment"]').click();
+  await expect(panel).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

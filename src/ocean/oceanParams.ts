@@ -88,7 +88,7 @@ export const OCEAN_PARAMS: readonly OceanParamSpec[] = [
     kind: 'number', target: 'sunElevation', min: -90, max: 89, step: 0.5, defaultValue: 22,
   },
   {
-    id: 'sunAzimuth', group: 'time', label: '太阳方位',
+    id: 'sunAzimuth', group: 'time', label: '太阳方位（0北 90东 180南 270西）',
     kind: 'number', target: 'sunAzimuth', min: 0, max: 360, step: 1, defaultValue: 108,
   },
 

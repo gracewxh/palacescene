@@ -61,13 +61,13 @@ describe('海岸共享太阳：海洋 sunDir → 编辑器场景光照', () => {
       expect(mapped.position.clone().normalize().distanceTo(direction)).toBeLessThan(1e-6);
       expect(mapped.intensity).toBeGreaterThan(0);
     }
-    // 不同预设的太阳方位不同，对应编辑器阴影方向不同
+    // 罗盘方位：125°=东南偏东（+X 东、-Z 南），292°=西北偏西（-X 西、+Z 北）
     const noon = editorSunFromOceanSun(oceanSunDirection(60, 125), SUN_DISTANCE);
     const blueHour = editorSunFromOceanSun(oceanSunDirection(2.5, 292), SUN_DISTANCE);
-    expect(noon.position.x).toBeLessThan(0);
-    expect(noon.position.z).toBeGreaterThan(0);
-    expect(blueHour.position.x).toBeGreaterThan(0);
-    expect(blueHour.position.z).toBeLessThan(0);
+    expect(noon.position.x).toBeGreaterThan(0);
+    expect(noon.position.z).toBeLessThan(0);
+    expect(blueHour.position.x).toBeLessThan(0);
+    expect(blueHour.position.z).toBeGreaterThan(0);
   });
 
   it('CoastEnvironment 初始化与切换预设时都把同一个太阳方向回调给编辑器场景', () => {

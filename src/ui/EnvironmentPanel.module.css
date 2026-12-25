@@ -90,6 +90,79 @@
   color: #d8f3ff;
 }
 
+.solarBar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.solarHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.solarTitle {
+  flex: 1;
+  color: var(--muted);
+  font-size: 11px;
+  user-select: none;
+}
+
+.solarTime {
+  color: #f2d9a8;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.solarPlay {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid #3a3a3a;
+  background: #262626;
+  color: #ddd;
+  font-size: 10px;
+}
+
+.solarPlay:hover {
+  border-color: #4a4a4a;
+  color: #fff;
+}
+
+.solarPlayActive {
+  background: #3a4f2e;
+  border-color: #64854a;
+  color: #e6ffd8;
+}
+
+.solarSpeed {
+  height: 22px;
+  padding: 0 3px;
+  border-radius: 5px;
+  border: 1px solid #3a3a3a;
+  background: #262626;
+  color: #ddd;
+  font-size: 10px;
+}
+
+.solarRange {
+  width: 100%;
+  accent-color: #e6b45e;
+}
+
+.solarScale {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 9px;
+  user-select: none;
+}
+
 .oceanBar {
   display: flex;
   flex-direction: column;

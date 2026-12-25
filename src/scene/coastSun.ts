@@ -10,6 +10,7 @@
  * - 色温：Clouds.setSun() 的 uSunColor = (1, 0.55 + 0.4 * el, 0.32 + 0.6 * el)
  */
 import * as THREE from 'three';
+import { compassSunDirection } from '../ocean/solarPath';
 
 export interface CoastEditorSun {
   /** 编辑器主光位置（与 sunDir 同向，距离保持原阴影相机有效范围） */
@@ -84,10 +85,7 @@ export function editorSunFromOceanSun(sunDir: THREE.Vector3, distance: number): 
   };
 }
 
-/** 与 CoastEnvironment / OceanScene 一致的 sunDir 计算（仰角 / 方位角，单位度） */
+/** 与 CoastEnvironment / OceanScene 一致的 sunDir 计算（罗盘方位角，单位度） */
 export function oceanSunDirection(elevationDeg: number, azimuthDeg: number): THREE.Vector3 {
-  const el = THREE.MathUtils.degToRad(elevationDeg);
-  const az = THREE.MathUtils.degToRad(azimuthDeg);
-  const h = Math.cos(el);
-  return new THREE.Vector3(Math.cos(az) * h, Math.sin(el), Math.sin(az) * h).normalize();
+  return compassSunDirection(elevationDeg, azimuthDeg);
 }

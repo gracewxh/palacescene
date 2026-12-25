@@ -20,6 +20,7 @@ import { Post } from './Post.js';
 import { FloatingBodies } from './FloatingBodies.js';
 import { Clouds } from './Clouds.js';
 import { DEFAULT_OCEAN_PRESET, applyOceanPreset } from './presets';
+import { compassSunDirection } from './solarPath';
 import {
   OCEAN_PARAM_BY_ID,
   getAllOceanParams,
@@ -504,10 +505,8 @@ export class OceanScene {
   }
 
   private updateSunDir(): void {
-    const el = THREE.MathUtils.degToRad(this.sunElevation);
-    const az = THREE.MathUtils.degToRad(this.sunAzimuth);
-    const h = Math.cos(el);
-    this.sunDir.set(Math.cos(az) * h, Math.sin(el), Math.sin(az) * h).normalize();
+    // 与编辑器环境层一致的罗盘方位：0°=北(+Z)、90°=东(+X)、180°=南(-Z)、270°=西(-X)
+    this.sunDir.copy(compassSunDirection(this.sunElevation, this.sunAzimuth));
   }
 
   private applySun(): void {
