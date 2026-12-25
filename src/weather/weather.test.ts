@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MeshStandardMaterial, PerspectiveCamera, Vector2, Vector3 } from 'three';
+import { DepthTexture, MeshStandardMaterial, PerspectiveCamera, Vector2, Vector3 } from 'three';
 import {
   DEFAULT_WEATHER_STATE,
   WEATHER_PARAM_GROUPS,
@@ -230,6 +230,39 @@ describe('粒子模块与视图互斥', () => {
     snow.update();
     rain.update();
     expect(snow.uniforms.uCameraPos.value).toEqual(camera.position);
+    snow.dispose();
+    rain.dispose();
+  });
+
+  it('雨雪粒子支持绑定主场景深度做云后遮挡，且仍不写深度', () => {
+    const camera = new PerspectiveCamera();
+    const time = { value: 0 };
+    const wind = { value: new Vector3() };
+    const snow = createSnow({ camera, shared: { uTime: time, uWind: wind }, maxCount: 100 });
+    const rain = createRain({
+      camera,
+      shared: { uTime: time, uWind: wind, uLightning: { value: 0 } },
+      maxCount: 100,
+    });
+    const depth = new DepthTexture(640, 360);
+
+    for (const p of [snow, rain]) {
+      expect(p.material.depthWrite).toBe(false);
+      expect(p.uniforms.uDepthTest.value).toBe(0);
+      expect(p.material.fragmentShader).toContain('texture2D(tSceneDepth');
+      expect(p.material.fragmentShader).toContain('gl_FragCoord.z > sceneDepth');
+
+      p.setDepthTexture(depth, 640, 360);
+      expect(p.uniforms.tSceneDepth.value).toBe(depth);
+      expect(p.uniforms.uViewportSize.value).toEqual(new Vector2(640, 360));
+      expect(p.uniforms.uDepthTest.value).toBe(1);
+
+      p.setDepthTexture(null, 1, 1);
+      expect(p.uniforms.tSceneDepth.value).toBeNull();
+      expect(p.uniforms.uDepthTest.value).toBe(0);
+    }
+
+    depth.dispose();
     snow.dispose();
     rain.dispose();
   });

@@ -331,6 +331,23 @@ export class Post {
       sceneOut = this.sceneRT2;
     }
 
+    // 1c) weather particles over the composited clouds, before bloom / ACES.
+    // Rain and snow sample the main-scene depth in their own shader, so they stay
+    // in front of high-altitude clouds while buildings and terrain still occlude them.
+    if (params.overlayParticles && params.overlayParticles.length > 0) {
+      const prevAutoClear = this.renderer.autoClear;
+      this.renderer.autoClear = false;
+      this.renderer.setRenderTarget(sceneOut);
+      for (const obj of params.overlayParticles) {
+        if (!obj.visible || !obj.material || Array.isArray(obj.material)) continue;
+        const prevDepthTest = obj.material.depthTest;
+        obj.material.depthTest = false;
+        this.renderer.render(obj, params.camera);
+        obj.material.depthTest = prevDepthTest;
+      }
+      this.renderer.autoClear = prevAutoClear;
+    }
+
     // 2) bright pass → brightRT
     this.brightMat.uniforms.tDiffuse.value = sceneOut.texture;
     this._draw(this.brightMat, this.brightRT);

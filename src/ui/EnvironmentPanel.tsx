@@ -1,7 +1,8 @@
 /**
  * 右侧统一环境属性面板（由视图栏「环境」入口控制显隐）：
  * 顶部「海洋 / 雨 / 雪」三项模式开关：雨与雪互斥，海洋可与雨 / 雪共存；
- * 24 小时太阳轨迹（东升 → 南中 → 西落 → 北夜，360°/24h，可拖动或自动播放）；
+ * 北纬 45° · 12 月太阳轨迹（真天文计算，12/21 冬至日出 07:43 东南、正午 21.6° 正南、
+ * 日落 16:17 西南；可拖动时间、选 12 月日期或自动播放）与地面实景指南针开关；
  * 下方海洋预设 / 海平面 / 站在海边，以及全部 104 项环境参数（海洋 53 + 雨雪 51）。
  *
  * 关闭「环境」即恢复默认编辑器；开启后天空 / 体积云 / 太阳 / 电影后处理统一继承环境层，
@@ -19,15 +20,25 @@ import {
 import { DEFAULT_OCEAN_PARAMS, type OceanParamValue, type OceanParamValues } from '../ocean/oceanParams';
 import {
   compassDirectionLabel,
+  DEFAULT_SOLAR_DAY,
   formatSolarHour,
-  hourFromAzimuth,
+  normalizeSolarHour,
   solarAnglesAtHour,
+  solarDayInfo,
+  solarHourFromAngles,
+  SOLAR_DAY_MAX,
+  SOLAR_DAY_MIN,
+  SOLAR_LATITUDE_DEG,
+  SOLAR_MONTH,
 } from '../ocean/solarPath';
 import { OCEAN_PRESET_NAMES } from '../ocean/presets';
+import { SceneManager } from '../scene/SceneManager';
 import { COAST_SEA_LEVEL_MAX, COAST_SEA_LEVEL_MIN } from '../scene/coastGround';
 import { moveCameraToShore } from '../scene/shoreView';
 import { useEditorStore } from '../store/useEditorStore';
 import { useUiStore } from './uiStore';
+
+const DECEMBER_DAYS = Array.from({ length: SOLAR_DAY_MAX - SOLAR_DAY_MIN + 1 }, (_, i) => i + 1);
 
 export default function EnvironmentPanel(): JSX.Element | null {
   const preset = useEditorStore((state) => state.coastPreset);
@@ -40,18 +51,28 @@ export default function EnvironmentPanel(): JSX.Element | null {
   const showToast = useUiStore((state) => state.showToast);
   const [solarPlaying, setSolarPlaying] = useState(false);
   const [solarSpeed, setSolarSpeed] = useState(1);
+  const [solarDay, setSolarDay] = useState(DEFAULT_SOLAR_DAY);
+  const [compassEnabled, setCompassEnabled] = useState(true);
 
   const enabled = useEditorStore((state) => state.environmentEnabled);
+
+  // 指南针与轨迹弧线随环境层挂载 / 卸载，直接交给场景宿主，不占用 103 项环境参数
+  useEffect(() => {
+    if (enabled) {
+      SceneManager.getInstance().setCompassOptions({ compassEnabled, solarDay });
+    }
+  }, [enabled, compassEnabled, solarDay]);
+
   const applySolarHour = useCallback(
-    (hour: number): void => {
-      const { elevation, azimuth } = solarAnglesAtHour(hour);
+    (hour: number, day = solarDay): void => {
+      const { elevation, azimuth } = solarAnglesAtHour(hour, day);
       setCoastParam('sunAzimuth', azimuth);
       setCoastParam('sunElevation', elevation);
     },
-    [setCoastParam],
+    [setCoastParam, solarDay],
   );
 
-  // 自动播放：按真实时间推进 24 小时太阳轨迹（1~4 模拟小时/秒）
+  // 自动播放：按真太阳时推进 24 小时（1~4 模拟小时/秒）
   useEffect(() => {
     if (!enabled || !solarPlaying) return;
     let last = performance.now();
@@ -60,11 +81,12 @@ export default function EnvironmentPanel(): JSX.Element | null {
       const dt = (now - last) / 1000;
       last = now;
       const current = useEditorStore.getState().coastParams;
+      const el = Number(current.sunElevation ?? DEFAULT_OCEAN_PARAMS.sunElevation);
       const az = Number(current.sunAzimuth ?? DEFAULT_OCEAN_PARAMS.sunAzimuth);
-      applySolarHour(hourFromAzimuth(az) + dt * solarSpeed);
+      applySolarHour(normalizeSolarHour(solarHourFromAngles(el, az, solarDay)) + dt * solarSpeed);
     }, 100);
     return () => window.clearInterval(timer);
-  }, [enabled, solarPlaying, solarSpeed, applySolarHour]);
+  }, [enabled, solarPlaying, solarSpeed, solarDay, applySolarHour]);
 
   if (!enabled) return null;
 
@@ -73,7 +95,14 @@ export default function EnvironmentPanel(): JSX.Element | null {
   const snowEnabled = values.snowEnabled === true;
   const rainEnabled = values.rainEnabled === true;
   const solarAzimuth = Number(values.sunAzimuth ?? DEFAULT_OCEAN_PARAMS.sunAzimuth);
-  const solarHour = hourFromAzimuth(solarAzimuth);
+  const solarElevation = Number(values.sunElevation ?? DEFAULT_OCEAN_PARAMS.sunElevation);
+  const solarHour = solarHourFromAngles(solarElevation, solarAzimuth, solarDay);
+  const dayInfo = solarDayInfo(solarDay);
+
+  const handleDayChange = (day: number): void => {
+    setSolarDay(day);
+    applySolarHour(solarHour, day);
+  };
 
   const handleGoShore = (): void => {
     moveCameraToShore();
@@ -143,9 +172,27 @@ export default function EnvironmentPanel(): JSX.Element | null {
 
       <div className={styles.solarBar}>
         <div className={styles.solarHead}>
-          <span className={styles.solarTitle}>24 小时太阳轨迹</span>
+          <span className={styles.solarTitle}>
+            太阳轨迹 · 北纬 {SOLAR_LATITUDE_DEG}° · {SOLAR_MONTH} 月
+          </span>
+          <select
+            className={styles.solarDate}
+            data-solar-day
+            aria-label="12 月日期"
+            value={solarDay}
+            onChange={(event) => handleDayChange(Number(event.target.value))}
+          >
+            {DECEMBER_DAYS.map((day) => (
+              <option key={day} value={day}>
+                12/{String(day).padStart(2, '0')}
+                {day === DEFAULT_SOLAR_DAY ? ' 冬至' : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className={styles.solarMeta}>
           <b className={styles.solarTime} data-solar-time>
-            {formatSolarHour(solarHour)} · {compassDirectionLabel(solarAzimuth)}
+            {formatSolarHour(solarHour)} · {compassDirectionLabel(solarAzimuth)} · {solarElevation.toFixed(1)}°
           </b>
           <button
             type="button"
@@ -177,17 +224,40 @@ export default function EnvironmentPanel(): JSX.Element | null {
           aria-label="24 小时太阳轨迹"
           min={0}
           max={24}
-          step={0.05}
+          step={0.01}
           value={solarHour}
           onChange={(event) => applySolarHour(Number(event.target.value))}
         />
         <div className={styles.solarScale}>
-          <span>00 北</span>
-          <span>06 东升</span>
-          <span>12 南中</span>
-          <span>18 西落</span>
-          <span>24 北</span>
+          <span style={{ left: '0%' }}>00 北夜</span>
+          <span style={{ left: `${(dayInfo.sunrise / 24) * 100}%` }}>升</span>
+          <span style={{ left: '50%' }}>12 南中</span>
+          <span style={{ left: `${(dayInfo.sunset / 24) * 100}%` }}>落</span>
+          <span style={{ right: '0%' }}>24 北夜</span>
         </div>
+        <div className={styles.solarSummary} data-solar-summary>
+          日出 {formatSolarHour(dayInfo.sunrise)}（{Math.round(dayInfo.sunriseAzimuth)}° 东南）·
+          日落 {formatSolarHour(dayInfo.sunset)}（{Math.round(dayInfo.sunsetAzimuth)}° 西南）·
+          正午 {dayInfo.noonElevation}° · 昼长 {dayInfo.daylightHours.toFixed(1)}h
+        </div>
+        <label className={styles.compassRow}>
+          <input
+            type="checkbox"
+            data-compass-toggle
+            checked={compassEnabled}
+            onChange={() => setCompassEnabled((v) => !v)}
+          />
+          <span>地面指南针 + 当日轨迹弧线（表针投真实日影）</span>
+        </label>
+        <button
+          type="button"
+          className={styles.solarFaceSouth}
+          data-solar-face-south
+          title="把相机移到北侧面向南，完整看到左东升、右西落的冬季太阳轨迹"
+          onClick={() => SceneManager.getInstance().faceSouthForSolarView()}
+        >
+          面向南看轨迹（左东升 · 右西落）
+        </button>
       </div>
 
       {oceanEnabled && (
@@ -243,7 +313,7 @@ export default function EnvironmentPanel(): JSX.Element | null {
       </div>
       <div className={styles.note}>
         雨与雪互斥，海洋可与雨 / 雪共存；未开启海洋时仅启用环境层（天空 / 体积云 / 太阳 / 后期），
-        标注「仅海岸」的分组不生效。时间滑块按东升南中西落驱动太阳，也可直接微调下方高度 / 方位。
+        标注「仅海岸」的分组不生效。时间滑块按北纬 45° · 12 月真实太阳轨迹驱动太阳，也可直接微调下方高度 / 方位。
       </div>
     </div>
   );

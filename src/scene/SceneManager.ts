@@ -8,7 +8,10 @@ import { TIME_OF_DAY_PRESETS } from '../weather/presets';
 import { WeatherSkyEnvironment } from '../weather/skyEnvironment';
 import { PreviewOverlay } from './previewOverlay';
 import { CoastEnvironment } from '../ocean/CoastEnvironment';
+import { compassSunDirection, DEFAULT_SOLAR_DAY, solarAnglesAtHour } from '../ocean/solarPath';
 import { DEFAULT_OCEAN_PRESET } from '../ocean/presets';
+import { heightAt, readTerrainHeights, TERRAIN_VERTEX_COUNT } from '../builders/terrainBuilder';
+import { GroundCompass } from './GroundCompass';
 import type { OceanParamValue, OceanParamValues } from '../ocean/oceanParams';
 import { DEFAULT_ENV_PARAMS, ENV_PARAM_BY_ID } from '../ocean/environmentParams';
 import { DEFAULT_COAST_SEA_LEVEL } from './coastDefaults';
@@ -58,6 +61,10 @@ export interface CoastConfig {
   preset: string;
   /** 自定义环境参数（构造 / 切预设后恢复） */
   params?: OceanParamValues;
+  /** 是否在地面上立实景指南针与太阳轨迹弧线（默认 true） */
+  compassEnabled?: boolean;
+  /** 12 月日期（1~31，默认冬至 21 日） */
+  solarDay?: number;
 }
 
 /**
@@ -179,6 +186,8 @@ export class SceneManager {
   private weather: WeatherController | null = null;
   /** 当前环境层是否包含海面层（false = 仅环境层，不生成海面与沙滩） */
   private envSeaEnabled = false;
+  /** 地面指南针（随环境层启用，关闭环境时完整移除） */
+  private compass: GroundCompass | null = null;
 
   private constructor() {}
 
@@ -199,12 +208,29 @@ export class SceneManager {
       next.enabled === this.coastConfig.enabled &&
       next.seaEnabled === this.coastConfig.seaEnabled &&
       next.seaLevel === this.coastConfig.seaLevel &&
-      next.preset === this.coastConfig.preset
+      next.preset === this.coastConfig.preset &&
+      next.compassEnabled === this.coastConfig.compassEnabled &&
+      next.solarDay === this.coastConfig.solarDay
     ) {
       return;
     }
     this.coastConfig = next;
     this.applyCoastConfig();
+  }
+
+  /** 指南针显隐与 12 月日期（由环境面板控制，不占用 103 项环境参数） */
+  setCompassOptions(options: { compassEnabled?: boolean; solarDay?: number }): void {
+    this.setCoastConfig(options);
+  }
+
+  /** 把轨道相机移到北侧（+Z）面向南（-Z），完整看到冬季太阳轨迹（左东升、右西落） */
+  faceSouthForSolarView(): void {
+    const camera = this.camera;
+    const orbit = this.orbit;
+    if (camera === null || orbit === null) return;
+    camera.position.set(0, 7, 24);
+    orbit.target.set(0, 4, 0);
+    orbit.update();
   }
 
   isCoastEnabled(): boolean {
@@ -268,6 +294,8 @@ export class SceneManager {
     const envActive = enabled;
     const seaEnabled = enabled && this.coastConfig.seaEnabled === true;
     if (!envActive) {
+      this.compass?.dispose();
+      this.compass = null;
       if (this.coast !== null) {
         this.coast.dispose();
         this.coast = null;
@@ -280,6 +308,7 @@ export class SceneManager {
     const renderer = this.renderer;
     const camera = this.camera;
     if (scene === null || renderer === null || camera === null) return;
+    this.syncCompass();
     if (this.coast === null || this.envSeaEnabled !== seaEnabled) {
       this.coast?.dispose();
       this.coast = null;
@@ -305,8 +334,42 @@ export class SceneManager {
     }
   }
 
+  /** 在地形上立起 / 更新 / 移除指南针，并同步当日太阳轨迹弧线 */
+  private syncCompass(): void {
+    const wantCompass = this.coastConfig.enabled && this.coastConfig.compassEnabled !== false;
+    if (!wantCompass) {
+      this.compass?.dispose();
+      this.compass = null;
+      return;
+    }
+    const scene = this.scene;
+    if (scene === null) return;
+    const day = this.coastConfig.solarDay ?? DEFAULT_SOLAR_DAY;
+    const terrainObj = scene.getObjectByName('terrain');
+    const terrainMesh = terrainObj instanceof THREE.Mesh ? terrainObj : null;
+    const heights = terrainMesh
+      ? readTerrainHeights(terrainMesh.geometry)
+      : new Float32Array(TERRAIN_VERTEX_COUNT);
+    let groundY = heightAt(0, 8, heights);
+    if (this.coastConfig.seaEnabled === true) {
+      groundY = Math.max(groundY, this.coastConfig.seaLevel);
+    }
+    if (this.compass === null) {
+      this.compass = new GroundCompass(scene, { x: 0, z: 8, groundY, day });
+    } else {
+      this.compass.root.position.y = groundY;
+      this.compass.setDay(day);
+    }
+    const noon = solarAnglesAtHour(12, day);
+    const params = this.coastConfig.params;
+    const el = Number(params?.sunElevation ?? noon.elevation);
+    const az = Number(params?.sunAzimuth ?? noon.azimuth);
+    this.compass.update(compassSunDirection(el, az), day);
+  }
+
   /** 海岸模式：编辑器场景主光共享海洋的太阳 / 月光方向与色温（阴影相机距离保持不变） */
   private applyCoastSun(sunDir: THREE.Vector3): void {
+    this.compass?.update(sunDir, this.coastConfig.solarDay ?? DEFAULT_SOLAR_DAY);
     const sun = this.sunLight;
     const hemi = this.hemiLight;
     const ambient = this.ambientLight;
@@ -488,6 +551,8 @@ export class SceneManager {
     this.weather = null;
     this.coast?.dispose();
     this.coast = null;
+    this.compass?.dispose();
+    this.compass = null;
     this.weatherSky?.dispose();
     this.weatherSky = null;
     this.fillLight = null;
@@ -878,10 +943,10 @@ export class SceneManager {
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       if (this.coast !== null) {
-        // 海岸环境层（含海面或仅环境层）：HDR 主场景 → 体积云 → Post.js 泛光 / ACES
-        // 雨雪粒子 / 积雪 / 湿滑随主场景 pass 渲染，后处理统一继承海岸，不单独设定
+        // 海岸环境层（含海面或仅环境层）：HDR 主场景 → 体积云 → 云后雨雪 → 泛光 / ACES
+        // 积雪 / 湿滑随主场景渲染；雨雪粒子在云合成后单独绘制以免被体积云覆盖
         this.coast.setViewport3d(true);
-        this.coast.render(renderer, scene, camera);
+        this.coast.render(renderer, scene, camera, this.weather ?? undefined);
         return;
       }
       renderer.render(scene, camera);

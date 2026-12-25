@@ -112,7 +112,25 @@
   user-select: none;
 }
 
+.solarDate {
+  height: 22px;
+  padding: 0 4px;
+  border-radius: 5px;
+  border: 1px solid #3a3a3a;
+  background: #262626;
+  color: #e6d3ad;
+  font-size: 10px;
+}
+
+.solarMeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
 .solarTime {
+  flex: 1;
   color: #f2d9a8;
   font-size: 11px;
   font-weight: 600;
@@ -156,11 +174,64 @@
 }
 
 .solarScale {
-  display: flex;
-  justify-content: space-between;
+  position: relative;
+  height: 13px;
   color: var(--muted);
   font-size: 9px;
   user-select: none;
+}
+
+.solarScale span {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.solarScale span:first-child {
+  transform: none;
+}
+
+.solarScale span:last-child {
+  transform: none;
+}
+
+.solarSummary {
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.4;
+  user-select: none;
+}
+
+.compassRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #e6d3ad;
+  font-size: 10px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.compassRow input {
+  accent-color: #e6b45e;
+  margin: 0;
+}
+
+.solarFaceSouth {
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid #6b5534;
+  background: #2f2a22;
+  color: #f0d6a4;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.solarFaceSouth:hover {
+  border-color: #a07a43;
+  background: #3b3326;
+  color: #fff0d0;
 }
 
 .oceanBar {

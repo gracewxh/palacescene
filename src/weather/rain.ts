@@ -18,7 +18,9 @@ import {
   Vector3,
   NormalBlending,
   MathUtils,
+  Vector2,
   type Camera,
+  type Texture,
 } from 'three';
 
 export interface RainShared {
@@ -65,6 +67,11 @@ export function createRain(opts: {
     uWidth: { value: 0.012 },
     uOpacity: { value: 0.5 },
     uColor: { value: new Color(0xb4b8bf) },
+    // 海岸环境层激活时绑定 hdrRT 的深度纹理：在云合成之后绘制雨丝，
+    // 仍能被建筑 / 地形正确遮挡（雨丝自身保持 depthWrite: false）
+    tSceneDepth: { value: null as Texture | null },
+    uViewportSize: { value: new Vector2(1, 1) },
+    uDepthTest: { value: 0 },
   };
 
   const material = new ShaderMaterial({
@@ -114,11 +121,18 @@ export function createRain(opts: {
       uniform float uOpacity;
       uniform vec3  uColor;
       uniform float uLightning;
+      uniform sampler2D tSceneDepth;
+      uniform vec2  uViewportSize;
+      uniform float uDepthTest;
 
       varying vec2  vUv;
       varying float vRand;
 
       void main() {
+        if (uDepthTest > 0.5) {
+          float sceneDepth = texture2D(tSceneDepth, gl_FragCoord.xy / uViewportSize).x;
+          if (sceneDepth < 0.9999 && gl_FragCoord.z > sceneDepth + 0.0002) discard;
+        }
         float across = smoothstep(0.0, 0.5, vUv.x) * smoothstep(1.0, 0.5, vUv.x);
         float along  = smoothstep(0.0, 0.3, vUv.y) * smoothstep(1.0, 0.55, vUv.y);
         float alpha = across * along * uOpacity * (0.6 + 0.4 * vRand);
@@ -144,6 +158,11 @@ export function createRain(opts: {
     },
     setDensity(fraction: number): void {
       geometry.instanceCount = Math.max(1, Math.floor(MathUtils.clamp(fraction, 0, 1) * maxCount));
+    },
+    setDepthTexture(depth: Texture | null, width: number, height: number): void {
+      uniforms.tSceneDepth.value = depth;
+      uniforms.uViewportSize.value.set(width, height);
+      uniforms.uDepthTest.value = depth !== null ? 1 : 0;
     },
     dispose(): void {
       geometry.dispose();

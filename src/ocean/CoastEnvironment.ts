@@ -54,6 +54,12 @@ const SKIRT_RINGS = 8;
 const SAND_DRY = new THREE.Color(0.72, 0.63, 0.47);
 const SAND_WET = new THREE.Color(0.36, 0.3, 0.21);
 
+/** 由 WeatherController 提供的云后粒子叠加接口 */
+export interface WeatherOverlay {
+  readonly particleMeshes: THREE.Mesh[];
+  setOverlayDepth(depth: THREE.DepthTexture | null, width: number, height: number): void;
+}
+
 export interface CoastEnvironmentOptions {
   /** 海平面高度（世界 Y），默认略低于地形基准面 */
   seaLevel?: number;
@@ -186,6 +192,8 @@ export class CoastEnvironment {
   private readonly particles: Particles;
   private readonly post: Post;
   private readonly clouds: Clouds;
+  /** 最近一帧接入的雨雪叠加层，卸载时需解除深度纹理绑定 */
+  private overlay: WeatherOverlay | null = null;
 
   private refractionRT: THREE.WebGLRenderTarget;
   private hdrRT: THREE.WebGLRenderTarget;
@@ -407,12 +415,26 @@ export class CoastEnvironment {
     }
   }
 
-  /** 3D 视图下渲染一帧：折射背景 → HDR 主场景 → 体积云 → 水下 / 泛光 / ACES */
-  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+  /**
+   * 3D 视图下渲染一帧：折射背景 → HDR 主场景 → 体积云 → 云后雨雪 → 水下 / 泛光 / ACES。
+   * 雨雪粒子不参与主场景 pass（也不写深度），避免体积云把它们误当成远景天空而覆盖；
+   * 云合成之后再单独绘制，并复用主场景深度做遮挡，保证建筑 / 地形仍能挡住雨雪。
+   */
+  render(
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    camera: THREE.PerspectiveCamera,
+    overlay?: WeatherOverlay,
+  ): void {
     if (this.disposed || !this.active3d) return;
     renderer.setScissorTest(false);
     renderer.setViewport(0, 0, this.width, this.height);
     renderer.setClearColor(OCEAN_CONFIG.deepColor, 1);
+
+    this.overlay = overlay ?? null;
+    const particles = overlay?.particleMeshes ?? [];
+    const particleVisibility = particles.map((p) => p.visible);
+    for (const p of particles) p.visible = false;
 
     // Pass A：折射背景（仅完整海岸且非水下时执行；无海面层时无需折射帧）
     if (this.seaEnabled && !this.underwater) {
@@ -427,16 +449,22 @@ export class CoastEnvironment {
     renderer.setRenderTarget(this.hdrRT);
     renderer.render(scene, camera);
 
+    // 主场景深度已完整生成，且不含透明雨雪：恢复粒子可见性并绑定深度纹理
+    for (let i = 0; i < particles.length; i += 1) particles[i].visible = particleVisibility[i];
+    overlay?.setOverlayDepth(this.hdrRT.depthTexture, this.hdrRT.width, this.hdrRT.height);
+
     // 体积云：从场景深度出发的低分辨率 HDR 步进
     if (this.clouds.enabled && this.hdrRT.depthTexture) {
       this.clouds.render(this.dt, camera, this.hdrRT.depthTexture);
     }
 
-    // 后期：水下体积光 + 云合成 + 泛光 + ACES 色调映射输出到屏幕
+    // 后期：水下体积光 + 云合成 + 云后雨雪 + 泛光 + ACES 色调映射输出到屏幕
     this.invProjView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert();
     this.post.render(this.hdrRT, {
       invProjView: this.invProjView,
       cameraPos: camera.position,
+      camera,
+      overlayParticles: particles,
       sunDir: this.sunDir,
       time: this.time,
       underwater: this.seaEnabled && this.underwater,
@@ -449,6 +477,9 @@ export class CoastEnvironment {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    // hdrRT 即将释放，先解除雨雪粒子的深度采样，避免关闭环境后采样已释放纹理
+    this.overlay?.setOverlayDepth(null, 1, 1);
+    this.overlay = null;
 
     this.scene.remove(this.root);
     // 无海面层时海面对象未挂载，临时收进 root 以便下方统一释放其几何与材质
@@ -565,7 +596,7 @@ export class CoastEnvironment {
   }
 
   private updateSunDir(): void {
-    // 罗盘方位：0°=北(+Z)、90°=东(+X)、180°=南(-Z)、270°=西(-X)
+    // 罗盘方位：0°=北(+Z)、90°=东(-X)、180°=南(-Z)、270°=西(+X)
     this.sunDir.copy(compassSunDirection(this.sunElevation, this.sunAzimuth));
   }
 

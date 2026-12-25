@@ -16,6 +16,7 @@ import {
   type Material,
   type PerspectiveCamera,
   type Scene,
+  type Texture,
 } from 'three';
 import { createSnow } from './snow';
 import { createRain } from './rain';
@@ -172,6 +173,17 @@ export class WeatherController {
   attach(): void {
     if (!this.snow.mesh.parent) this.scene.add(this.snow.mesh);
     if (!this.rain.mesh.parent) this.scene.add(this.rain.mesh);
+  }
+
+  /** 海岸环境层在体积云合成之后单独绘制的粒子对象 */
+  get particleMeshes(): Mesh[] {
+    return [this.snow.mesh, this.rain.mesh];
+  }
+
+  /** 绑定 / 解除主场景深度纹理，使云后绘制的雨雪仍被建筑与地形遮挡 */
+  setOverlayDepth(depth: Texture | null, width: number, height: number): void {
+    this.snow.setDepthTexture(depth, width, height);
+    this.rain.setDepthTexture(depth, width, height);
   }
 
   /** 卸载天气粒子并完整恢复所有材质与雪壳 */

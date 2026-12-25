@@ -505,7 +505,7 @@ export class OceanScene {
   }
 
   private updateSunDir(): void {
-    // 与编辑器环境层一致的罗盘方位：0°=北(+Z)、90°=东(+X)、180°=南(-Z)、270°=西(-X)
+    // 与编辑器环境层一致的罗盘方位：0°=北(+Z)、90°=东(-X)、180°=南(-Z)、270°=西(+X)
     this.sunDir.copy(compassSunDirection(this.sunElevation, this.sunAzimuth));
   }
 

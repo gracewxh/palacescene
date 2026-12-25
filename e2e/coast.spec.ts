@@ -213,7 +213,9 @@ test('环境·夜间：太阳高度下探到 -90° 自动进入夜景，与雨�
   expect(errors).toEqual([]);
 });
 
-test('环境·24 小时太阳轨迹：东升 → 南中 → 西落 → 北夜，360° 且可自动播放', async ({ page }) => {
+test('环境·北纬45°12月太阳轨迹：07:43 东南升 → 12:00 南中 21.6° → 16:17 西南落 → 00:00 北夜，含地面指南针与自动播放', async ({
+  page,
+}) => {
   test.setTimeout(150_000);
   const errors: string[] = [];
   page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
@@ -225,6 +227,11 @@ test('环境·24 小时太阳轨迹：东升 → 南中 → 西落 → 北夜，
   await page.locator('[data-action="toggle-environment"]').click();
   const panel = page.locator('[data-panel="environment"]');
   await expect(panel).toBeVisible();
+  await expect(panel.locator('[data-solar-day]')).toHaveValue('21');
+  await expect(panel.locator('[data-compass-toggle]')).toBeChecked();
+  await expect(panel.locator('[data-solar-summary]')).toContainText('07:43');
+  await expect(panel.locator('[data-solar-summary]')).toContainText('16:17');
+  await expect(panel.locator('[data-solar-summary]')).toContainText('21.6°');
   await page.waitForTimeout(1000);
 
   const hour = panel.locator('[data-solar-hour]');
@@ -243,30 +250,49 @@ test('环境·24 小时太阳轨迹：东升 → 南中 → 西落 → 北夜，
     await expect(hour).toHaveValue(value);
   };
 
-  await setHour('6');
-  await expect(time).toContainText('06:00');
-  await expect(time).toContainText('东');
-  await expect(az).toHaveValue('90');
-  await expect(el).toHaveValue('0');
+  await setHour('7.71');
+  await expect(time).toContainText('07:43');
+  await expect(time).toContainText('东南');
+  expect(Math.abs(Number(await el.inputValue()))).toBeLessThan(0.6);
+  expect(Number(await az.inputValue())).toBeGreaterThan(121);
+  expect(Number(await az.inputValue())).toBeLessThan(127);
 
   await setHour('12');
   await expect(time).toContainText('12:00');
   await expect(time).toContainText('南');
   await expect(az).toHaveValue('180');
-  await expect(el).toHaveValue('62');
+  await expect(el).toHaveValue('21.6');
 
-  await setHour('18');
-  await expect(time).toContainText('18:00');
-  await expect(time).toContainText('西');
-  await expect(az).toHaveValue('270');
-  await expect(el).toHaveValue('0');
+  await setHour('16.29');
+  await expect(time).toContainText('16:17');
+  await expect(time).toContainText('西南');
+  expect(Math.abs(Number(await el.inputValue()))).toBeLessThan(0.6);
+  expect(Number(await az.inputValue())).toBeGreaterThan(233);
+  expect(Number(await az.inputValue())).toBeLessThan(239);
 
   await setHour('0');
   await expect(time).toContainText('00:00');
   await expect(time).toContainText('北');
   await expect(az).toHaveValue('0');
-  await expect(el).toHaveValue('-62');
+  await expect(el).toHaveValue('-68.4');
   await page.waitForTimeout(800);
+
+  // 12 月日期切换：月初昼长 / 正午高度略高于冬至
+  await setHour('12');
+  await panel.locator('[data-solar-day]').selectOption('1');
+  await expect(el).toHaveValue('22.9');
+  await panel.locator('[data-solar-day]').selectOption('21');
+  await expect(el).toHaveValue('21.6');
+
+  // 地面指南针开关可切换且无 WebGL 错误
+  await panel.locator('[data-compass-toggle]').uncheck();
+  await expect(panel.locator('[data-compass-toggle]')).not.toBeChecked();
+  await panel.locator('[data-compass-toggle]').check();
+  await expect(panel.locator('[data-compass-toggle]')).toBeChecked();
+  // 面向南看轨迹：左东升、右西落，与台阶 -Z=南 一致
+  await panel.locator('[data-solar-face-south]').click();
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: '/tmp/palacescene-compass-south.png' });
 
   // 自动播放：1 小时后时间前进
   await panel.locator('[data-solar-speed]').selectOption('4');

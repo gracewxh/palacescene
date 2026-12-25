@@ -98,3 +98,58 @@ test('环境面板：雨雪互斥、海洋与雨雪共存、统一参数与恢�
 
   expect(errors).toEqual([]);
 });
+
+test('厚云与雪共存：雪花在云合成后绘制，不被体积云覆盖', async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
+  });
+
+  await page.goto('/');
+  await page.locator('[data-action="toggle-environment"]').click();
+  const panel = page.locator('[data-panel="environment"]');
+  await panel.locator('[data-env="ocean"]').click();
+  // 拉高云量与密度，让云层在视线方向上几乎不透，最大化验证遮挡修复
+  await panel.locator('[data-ocean-param="uCoverage"] input[type="range"]').fill('0.8');
+  await panel.locator('[data-ocean-param="uDensity"] input[type="range"]').fill('1.2');
+  await panel.locator('[data-ocean-param="snowDensity"] input[type="range"]').fill('1');
+  await panel.locator('[data-ocean-param="snowSize"] input[type="range"]').fill('0.12');
+  await panel.locator('[data-ocean-param="snowOpacity"] input[type="range"]').fill('1');
+  await page.waitForTimeout(1500);
+
+  const countBright = async (png: Buffer): Promise<number> =>
+    page.evaluate(async (b64) => {
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const canvas = document.createElement('canvas');
+      canvas.width = bmp.width;
+      canvas.height = bmp.height;
+      const ctx = canvas.getContext('2d');
+      if (ctx === null) return -1;
+      ctx.drawImage(bmp, 0, 0);
+      // 取 3D 视口中央，避开左右属性面板
+      const { data } = ctx.getImageData(250, 80, 700, 490);
+      let bright = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] > 235 && data[i + 1] > 235 && data[i + 2] > 235) bright++;
+      }
+      return bright;
+    }, png.toString('base64'));
+
+  const withoutSnow = await countBright(await page.screenshot());
+  await panel.locator('[data-env="snow"]').click();
+  await expect(panel.locator('[data-env="snow"]')).toHaveAttribute('aria-pressed', 'true');
+  await page.waitForTimeout(1500);
+  const withSnow = await countBright(await page.screenshot());
+
+  // 若雪花被云覆盖，开雪前后亮白像素几乎不会变化
+  expect(withSnow).toBeGreaterThan(withoutSnow + 500);
+
+  // 关闭环境时应解除深度纹理绑定，不能采样已释放的 hdrRT 深度
+  await page.locator('[data-action="toggle-environment"]').click();
+  await expect(panel).toHaveCount(0);
+  await page.waitForTimeout(600);
+  expect(errors).toEqual([]);
+});

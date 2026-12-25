@@ -17,7 +17,9 @@ import {
   Vector3,
   NormalBlending,
   MathUtils,
+  Vector2,
   type Camera,
+  type Texture,
 } from 'three';
 
 export interface SnowShared {
@@ -62,6 +64,11 @@ export function createSnow(opts: {
     uSway: { value: 0.5 },
     uOpacity: { value: 0.9 },
     uColor: { value: new Color(0xffffff) },
+    // 海岸环境层激活时绑定 hdrRT 的深度纹理：在云合成之后绘制雪花，
+    // 仍能被建筑 / 地形正确遮挡（雪花自身保持 depthWrite: false）
+    tSceneDepth: { value: null as Texture | null },
+    uViewportSize: { value: new Vector2(1, 1) },
+    uDepthTest: { value: 0 },
   };
 
   const material = new ShaderMaterial({
@@ -116,11 +123,18 @@ export function createSnow(opts: {
     fragmentShader: /* glsl */ `
       uniform float uOpacity;
       uniform vec3  uColor;
+      uniform sampler2D tSceneDepth;
+      uniform vec2  uViewportSize;
+      uniform float uDepthTest;
 
       varying vec2  vUv;
       varying float vRand;
 
       void main() {
+        if (uDepthTest > 0.5) {
+          float sceneDepth = texture2D(tSceneDepth, gl_FragCoord.xy / uViewportSize).x;
+          if (sceneDepth < 0.9999 && gl_FragCoord.z > sceneDepth + 0.0002) discard;
+        }
         float d = length(vUv - 0.5) * 2.0;
         float disc = smoothstep(1.0, 0.1, d);
         float core = smoothstep(0.6, 0.0, d) * 0.5;
@@ -146,6 +160,11 @@ export function createSnow(opts: {
     },
     setDensity(fraction: number): void {
       geometry.instanceCount = Math.max(1, Math.floor(MathUtils.clamp(fraction, 0, 1) * maxCount));
+    },
+    setDepthTexture(depth: Texture | null, width: number, height: number): void {
+      uniforms.tSceneDepth.value = depth;
+      uniforms.uViewportSize.value.set(width, height);
+      uniforms.uDepthTest.value = depth !== null ? 1 : 0;
     },
     dispose(): void {
       geometry.dispose();
