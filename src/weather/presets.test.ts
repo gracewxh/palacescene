@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { FogExp2, Scene, type Color, type Vector3 } from 'three';
-import {
-  DEFAULT_PRESET,
-  PRESET_NAMES,
-  TIME_OF_DAY_PRESETS,
-} from './presets';
-import { WeatherSkyEnvironment } from './skyEnvironment';
+import { DEFAULT_PRESET, PRESET_NAMES, TIME_OF_DAY_PRESETS } from './presets';
 
-describe('编辑器基础天空与光照预设数据（逐项对齐源程序 environment.ts）', () => {
+describe('编辑器基础光照预设数据（逐项对齐源程序 environment.ts）', () => {
   it('预设名与默认时段与源程序一致', () => {
     expect(PRESET_NAMES).toEqual(['golden hour', 'day', 'night']);
     expect(DEFAULT_PRESET).toBe('golden hour');
@@ -107,55 +101,5 @@ describe('编辑器基础天空与光照预设数据（逐项对齐源程序 env
     for (const name of PRESET_NAMES) {
       expect(TIME_OF_DAY_PRESETS[name].sunDir.length()).toBeCloseTo(1, 6);
     }
-  });
-});
-
-describe('三时段天空穹顶与程序化云星', () => {
-  it('天空球命名 sky 供海岸环境接管，云与星全部由 shader 程序绘制（无低模几何）', () => {
-    const scene = new Scene();
-    const env = new WeatherSkyEnvironment(scene);
-    expect(env.dome.name).toBe('sky');
-    expect(scene.getObjectByName('sky')).toBe(env.dome);
-    expect(scene.children.length).toBe(1);
-    expect(env.dome.geometry.type).toBe('SphereGeometry');
-
-    const u = env.skyMaterial.uniforms;
-    expect((u['uHorizon'].value as Color).getHex()).toBe(0xffc9a2);
-    expect((u['uZenith'].value as Color).getHex()).toBe(0x6f9fd8);
-    expect((u['uCloudColor'].value as Color).getHex()).toBe(0xfff1e2);
-    expect(u['uCloudEmissive'].value).toBe(0.12);
-    expect(u['uNight'].value).toBe(0);
-    expect(u['uCloudsVisible'].value).toBe(1);
-
-    const frag = env.skyMaterial.fragmentShader;
-    expect(frag).toContain('pow(s, 350.0)');
-    expect(frag).toContain('cloudDensity');
-    expect(frag).toContain('starLayer');
-    expect(frag).toContain('milkyBand');
-    expect(frag).not.toContain('IcosahedronGeometry');
-
-    env.applyPreset(TIME_OF_DAY_PRESETS.night);
-    expect((u['uHorizon'].value as Color).getHex()).toBe(0x2a3550);
-    expect((u['uCloudColor'].value as Color).getHex()).toBe(0x2e3852);
-    expect(u['uCloudEmissive'].value).toBe(0.02);
-    expect((u['uSunDir'].value as Vector3).x).toBeCloseTo(TIME_OF_DAY_PRESETS.night.sunDir.x, 6);
-    expect(u['uNight'].value).toBe(1);
-
-    env.setCloudsVisible(false);
-    expect(u['uCloudsVisible'].value).toBe(0);
-    env.setCloudsVisible(true);
-    expect(u['uCloudsVisible'].value).toBe(1);
-
-    env.tick(1);
-    expect(u['uTime'].value).toBe(1);
-
-    env.dispose();
-    expect(scene.getObjectByName('sky')).toBeUndefined();
-  });
-
-  it('FogExp2 参数与预设完全一致', () => {
-    const f = new FogExp2(TIME_OF_DAY_PRESETS.day.fogColor, TIME_OF_DAY_PRESETS.day.fogDensity);
-    expect(f.color.getHex()).toBe(0xc4d8e4);
-    expect(f.density).toBe(0.002);
   });
 });

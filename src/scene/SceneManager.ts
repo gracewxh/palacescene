@@ -5,7 +5,7 @@ import type { CanvasEventSink, CanvasPointerEventType } from '../tools/types';
 import type { ViewMode } from '../types';
 import { editorSunFromOceanSun } from './coastSun';
 import { TIME_OF_DAY_PRESETS } from '../weather/presets';
-import { WeatherSkyEnvironment } from '../weather/skyEnvironment';
+import { COMFORT_LIGHTING } from './envLighting';
 import { PreviewOverlay } from './previewOverlay';
 import { CoastEnvironment } from '../ocean/CoastEnvironment';
 import { compassSunDirection, DEFAULT_SOLAR_DAY, solarAnglesAtHour } from '../ocean/solarPath';
@@ -139,8 +139,6 @@ export class SceneManager {
   private hemiLight: THREE.HemisphereLight | null = null;
   private ambientLight: THREE.AmbientLight | null = null;
   private fillLight: THREE.DirectionalLight | null = null;
-  /** 编辑器静态基础天空穹顶（海岸环境层启用时由 CoastEnvironment 自动收起） */
-  private weatherSky: WeatherSkyEnvironment | null = null;
   private materialsEnabled = true;
 
   /** 2D 正交俯视相机（与透视相机共用同一个 scene） */
@@ -471,11 +469,9 @@ export class SceneManager {
     scene.add(fill);
     this.fillLight = fill;
 
-    // ---- 编辑器静态基础天空穹顶（名称 'sky' 由海岸环境层自动接管并恢复） ----
-    this.weatherSky = new WeatherSkyEnvironment(scene);
-    scene.background = null;
-    const basePreset = TIME_OF_DAY_PRESETS['golden hour'];
-    scene.fog = new THREE.FogExp2(basePreset.fogColor, basePreset.fogDensity);
+    // ---- 编辑器默认纯色背景与线性雾（静态天空穹顶已移除） ----
+    scene.background = new THREE.Color(BACKGROUND_COLOR);
+    scene.fog = new THREE.Fog(COMFORT_LIGHTING.fogColor, 70, 190);
     this.applyFixedLighting();
 
     // ---- 轨道控制：左键旋转 / 中键推拉 / 右键平移 / 滚轮缩放 ----
@@ -553,8 +549,6 @@ export class SceneManager {
     this.coast = null;
     this.compass?.dispose();
     this.compass = null;
-    this.weatherSky?.dispose();
-    this.weatherSky = null;
     this.fillLight = null;
 
     if (this.scene !== null) {
@@ -738,11 +732,13 @@ export class SceneManager {
     hemi.groundColor.setHex(preset.haze);
     scene.environmentIntensity = preset.envIntensity;
     if (renderer !== null) renderer.toneMappingExposure = preset.exposure;
-    if (scene.fog instanceof THREE.FogExp2) {
-      scene.fog.color.setHex(preset.fogColor);
-      scene.fog.density = preset.fogDensity;
+    // 纯色背景配套浅灰线性雾（与默认编辑器背景协调，避免暖色雾与深灰背景割裂）
+    if (scene.fog instanceof THREE.Fog) {
+      scene.fog.color.setHex(COMFORT_LIGHTING.fogColor);
+      scene.fog.near = 70;
+      scene.fog.far = 190;
     } else {
-      scene.fog = new THREE.FogExp2(preset.fogColor, preset.fogDensity);
+      scene.fog = new THREE.Fog(COMFORT_LIGHTING.fogColor, 70, 190);
     }
   }
 

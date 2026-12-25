@@ -219,8 +219,7 @@ export class CoastEnvironment {
   private readonly invProjView = new THREE.Matrix4();
 
   // 编辑器原有渲染状态（禁用时恢复）
-  private readonly editorSky: THREE.Object3D | null;
-  private readonly editorSkyVisible: boolean;
+  private readonly savedBackground: THREE.Scene['background'];
   private readonly savedFog: THREE.Fog | THREE.FogExp2 | null;
   private readonly savedClearColor = new THREE.Color();
   private readonly savedClearAlpha: number;
@@ -271,11 +270,9 @@ export class CoastEnvironment {
     }
     scene.add(this.root);
 
-    // 接管天空与雾：海景用程序化大气与自带距离雾，编辑器渐变天空球 / 雾暂时收起
-    const skyObj = scene.getObjectByName('sky') ?? null;
-    this.editorSky = skyObj;
-    this.editorSkyVisible = skyObj?.visible ?? true;
-    if (skyObj) skyObj.visible = false;
+    // 接管背景与雾：海景用程序化大气与自带距离雾，编辑器纯色背景 / 雾暂时收起
+    this.savedBackground = scene.background;
+    scene.background = null;
     this.savedFog = scene.fog;
     scene.fog = null;
     renderer.getClearColor(this.savedClearColor);
@@ -362,13 +359,13 @@ export class CoastEnvironment {
 
   /**
    * 3D 视图 / 其他视图（2D 俯视、分屏）切换：
-   * 海岸双 pass 只用于 3D 透视视图；2D 与分屏暂时收起海岸对象并恢复编辑器天空。
+   * 海岸双 pass 只用于 3D 透视视图；2D 与分屏暂时收起海岸对象并恢复编辑器背景与雾。
    */
   setViewport3d(active: boolean): void {
     if (this.disposed || this.active3d === active) return;
     this.active3d = active;
     this.root.visible = active;
-    if (this.editorSky) this.editorSky.visible = active ? false : this.editorSkyVisible;
+    this.scene.background = active ? null : this.savedBackground;
     // 编辑器雾只在非 3D 视图恢复（3D 海景用海面自带的距离雾，场景雾会叠加在建筑上）
     this.scene.fog = active ? null : this.savedFog;
     if (!active) this.renderer.setClearColor(this.savedClearColor, this.savedClearAlpha);
@@ -556,8 +553,8 @@ export class CoastEnvironment {
     this.renderer.setRenderTarget(null);
     this.renderer.setScissorTest(false);
     this.renderer.setClearColor(this.savedClearColor, this.savedClearAlpha);
+    this.scene.background = this.savedBackground;
     this.scene.fog = this.savedFog;
-    if (this.editorSky) this.editorSky.visible = this.editorSkyVisible;
   }
 
   // -------------------------------------------------------------------------

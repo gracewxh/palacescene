@@ -1,8 +1,8 @@
 /**
- * 编辑器静态基础天空与光照数据（源自 BasicProceduralBuilding-main/src/environment.ts）。
+ * 编辑器基础光照数据（源自 BasicProceduralBuilding-main/src/environment.ts）。
  *
- * 全部 26 个字段与源程序 PRESETS 逐项对齐；现仅取 golden hour 作为无海岸 / 无天气时的
- * 编辑器基础光照与静态天空穹顶，不再提供三时段切换 UI（天气统一继承海岸环境层）。
+ * 全部 26 个字段与源程序 PRESETS 逐项对齐；现仅取 golden hour 作为环境关闭时的
+ * 编辑器基础光照，不再提供三时段切换 UI，也不再创建静态天空穹顶（天气统一继承环境层）。
  */
 import { Vector3 } from 'three';
 
