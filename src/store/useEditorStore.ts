@@ -224,6 +224,8 @@ export interface EditorState {
   coastPreset: string;
   /** 环境参数覆盖值（含 oceanEnabled / snowEnabled / rainEnabled 三个开关；切预设时清空） */
   coastParams: OceanParamValues;
+  /** 树叶风摆强度（0 静止，1 默认微风，2.5 大风；开启环境后叠加风速与雨雪加成） */
+  treeWindStrength: number;
 
   // ---- 动作 ----
   setLevels: (levels: Level[]) => void;
@@ -249,10 +251,16 @@ export interface EditorState {
   setCoastSeaLevel: (seaLevel: number) => void;
   setCoastPreset: (preset: string) => void;
   setCoastParam: (id: string, value: OceanParamValue) => void;
+  setTreeWindStrength: (strength: number) => void;
   resetProjectState: (scene?: SceneData) => void;
 }
 
 const SNAP_CYCLE: readonly SnapMode[] = ['grid', 'lines', 'angles', 'off'];
+
+/** 树叶风强滑块范围与默认值 */
+export const TREE_WIND_MIN = 0;
+export const TREE_WIND_MAX = 2.5;
+export const DEFAULT_TREE_WIND_STRENGTH = 1;
 
 /** 切预设时保留的三个环境模式开关（其余数值参数回归预设默认值） */
 const ENV_MODE_KEYS = ['oceanEnabled', 'snowEnabled', 'rainEnabled'] as const;
@@ -289,6 +297,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
   coastSeaLevel: DEFAULT_COAST_SEA_LEVEL,
   coastPreset: DEFAULT_OCEAN_PRESET,
   coastParams: {},
+  treeWindStrength: DEFAULT_TREE_WIND_STRENGTH,
 
   setLevels: (levels) => set({ levels: levels.map((level) => ({ ...level })) }),
   setLevel: (level) => set({ level: Number.isFinite(level) ? Math.max(1, Math.round(level)) : 1 }),
@@ -365,6 +374,13 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
       if (id === 'snowEnabled' && value === true) next.rainEnabled = false;
       if (id === 'rainEnabled' && value === true) next.snowEnabled = false;
       return { coastParams: next };
+    }),
+  setTreeWindStrength: (strength) =>
+    set({
+      treeWindStrength:
+        typeof strength === 'number' && Number.isFinite(strength)
+          ? Math.min(TREE_WIND_MAX, Math.max(TREE_WIND_MIN, strength))
+          : DEFAULT_TREE_WIND_STRENGTH,
     }),
   resetProjectState: (scene) =>
     set((state) => ({

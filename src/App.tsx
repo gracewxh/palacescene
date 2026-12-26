@@ -4,9 +4,10 @@ import styles from './App.module.css';
 import { BuildingOverlay } from './building/BuildingOverlay';
 import { bindHistoryScene, useHistoryShortcuts } from './history/useHistory';
 import { SceneManager } from './scene/SceneManager';
+import { loadBuiltinTreeModels } from './scene/builtinTrees';
 import { applyLevelVisibility } from './scene/levelVisibility';
 import { applyRailingHighlight, SelectionBoxOverlay } from './scene/selectionHighlight';
-import { createSceneHistoryAdapter, useSceneStore } from './scene/sceneStore';
+import { createSceneHistoryAdapter, setSeaFloorY, useSceneStore } from './scene/sceneStore';
 import { WalkController, WALK_COAST_HINT, WALK_HINT } from './scene/WalkController';
 import { moveCameraToShore } from './scene/shoreView';
 import {
@@ -114,6 +115,8 @@ export default function App(): JSX.Element {
     const sceneStore = useSceneStore.getState();
     sceneStore.attach(scene);
     bindHistoryScene(createSceneHistoryAdapter());
+    // 内置写实树 GLB 异步登记到模型库（失败不阻塞编辑器启动）
+    void loadBuiltinTreeModels();
 
     // 选中实体的橙色包围框（所有可选类型共用，随选中 / 场景 / 楼层变化刷新）
     const selectionBox = new SelectionBoxOverlay();
@@ -221,6 +224,7 @@ export default function App(): JSX.Element {
       // 用返回值判断本帧是否真的在动，静止帧跳过包围框整棵子树遍历。
       // 选中 / 场景 / 楼层 / 模式变化已由 subscribe 显式 update，无需每帧兜底。
       const cityOpeningChanged = useSceneStore.getState().animateOpenings(dt);
+      useSceneStore.getState().animateTreeAnimations(dt);
       const buildingOpeningChanged = animateBuildingOpenings(dt);
       selectionBox.updateIfAnimating(cityOpeningChanged || buildingOpeningChanged);
       // 环境「海洋」：轮询相机是否入水，驱动面板的「水下」标记
@@ -310,6 +314,7 @@ export default function App(): JSX.Element {
       preset: initialEditor.coastPreset,
       params: initialEditor.coastParams,
     });
+    setSeaFloorY(initialEditor.environmentEnabled && initialSeaOn ? initialEditor.coastSeaLevel : null);
     syncWeather(initialEditor.environmentEnabled);
     applyLevelVisibility();
     applyRailingHighlight();
@@ -387,6 +392,7 @@ export default function App(): JSX.Element {
           preset: state.coastPreset,
           params: state.coastParams,
         });
+        setSeaFloorY(state.environmentEnabled && seaOn ? state.coastSeaLevel : null);
         if (!state.environmentEnabled || !seaOn) useUiStore.getState().setCoastUnderwater(false);
         if (state.mode === 'walk' && (state.environmentEnabled !== prev.environmentEnabled || seaOn !== prevSeaOn)) {
           state.setHint(state.environmentEnabled && seaOn ? WALK_COAST_HINT : WALK_HINT);

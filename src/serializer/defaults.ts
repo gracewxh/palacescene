@@ -18,6 +18,26 @@ export const DEFAULT_BUILDING_PRESET_ID = 'single';
 
 /** 默认模型文件名（模型 URL 不入档，只记文件名） */
 export const TREE_DEFAULT_FILE = '默认小树';
+/** 内置真实树 GLB（public/models/nature/，优化自用户提供的 Sketchfab 树模型） */
+export const BUILTIN_TREE_MODELS = [
+  'pine-classic.glb',
+  'big-tree.glb',
+  'bodhi.glb',
+  'willow-1.glb',
+  'willow-2.glb',
+  'willow-3.glb',
+  'willow-4.glb',
+] as const;
+export const DEFAULT_REAL_TREE = 'pine-classic.glb';
+export const BUILTIN_TREE_LABELS: Record<string, string> = {
+  'pine-classic.glb': '经典松树',
+  'big-tree.glb': '参天大树',
+  'bodhi.glb': '菩提树',
+  'willow-1.glb': '垂柳·高大 12m（风摆）',
+  'willow-2.glb': '垂柳·中株 6.2m（风摆）',
+  'willow-3.glb': '垂柳·舒展 8.5m（风摆）',
+  'willow-4.glb': '垂柳·小株 4.3m（风摆）',
+};
 export const ITEM_DEFAULT_FILE = '家具';
 export const FLORA_DEFAULT_FILE: Record<FloraType, string> = {
   grass: '内置草丛',

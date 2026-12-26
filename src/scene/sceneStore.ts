@@ -10,6 +10,7 @@
  * 工具只调用本 store 的动作，不直接持有 Three 对象；创建 / 删除 / 改参数后由工具调用 pushHistory。
  */
 import * as THREE from 'three';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { create } from 'zustand';
 import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
 import type {
@@ -94,6 +95,7 @@ import { createMaskData, resetMaskData } from '../builders/groundPaintBuilder';
 import { levelBaseY, normalizeLevel, pointInPolygon, resolveWallHeight } from '../builders/shared';
 import { useUiStore } from '../ui/uiStore';
 import { collectMissingModels } from './missingModels';
+import { effectiveWindStrength, updateTreeWind } from './treeWind';
 import {
   cloneBData,
   cloneBuildingInstances,
@@ -111,6 +113,12 @@ import type {
   BuildingParamsPatch,
   BuildingRec,
 } from '../building/types';
+
+/** 海面启用时的海平面高度（null = 未启用）；树 / 自然物落点不低于此高度 */
+let seaFloorY: number | null = null;
+export function setSeaFloorY(y: number | null): void {
+  seaFloorY = y;
+}
 
 /* =========================================================
    记录类型（存档实体 + 运行时 id / 派生 / Three 对象引用）
@@ -325,6 +333,25 @@ export interface FloraInput {
   level?: number;
 }
 
+/** 森林批量种植参数（纯确定性种子，便于复现与撤销） */
+export interface ForestInput {
+  centerX?: number;
+  centerZ?: number;
+  /** 散布半径（米） */
+  radius?: number;
+  /** 目标棵数 */
+  count?: number;
+  /** 随机种子 */
+  seed?: number;
+  /** 候选树种文件名；空数组表示使用当前 Nature 面板所选树种 */
+  models?: string[];
+  /** 树间最小间距（米） */
+  minSpacing?: number;
+  /** 是否避让古建占地与指南针（默认 true） */
+  avoidBuildings?: boolean;
+  level?: number;
+}
+
 /* ---- Inspector 编辑用的局部字段补丁（增量更新并重建对应对象） ---- */
 
 export type WindowPatch = Partial<
@@ -428,13 +455,21 @@ export interface SceneState {
   buildings: BuildingRec[];
   /** 已注册模型的模板（fileName → Object3D），放置时克隆 */
   models: Record<string, THREE.Object3D>;
+  /** 模型自带动画片段（fileName → clips，如风摆柳树），不落存档 */
+  modelAnimations: Record<string, THREE.AnimationClip[]>;
   idSeq: number;
 
   attach: (scene: THREE.Scene) => void;
   detach: () => void;
   restoreFromData: (data: SceneData) => void;
   captureSceneData: () => SceneData;
-  registerModel: (fileName: string, object: THREE.Object3D) => void;
+  registerModel: (
+    fileName: string,
+    object: THREE.Object3D,
+    animations?: THREE.AnimationClip[],
+  ) => void;
+  /** 逐帧推进带骨骼动画的树 */
+  animateTreeAnimations: (dt: number) => void;
 
   addWallChain: (points: Point2D[], closed: boolean) => WallRec[];
   placeWindowOnWall: (
@@ -454,7 +489,9 @@ export interface SceneState {
   addRailing: (input: RailingInput) => RailingRec;
   addRailingChain: (points: Point2D[], closed: boolean) => RailingRec[];
   addPillar: (input: PillarInput) => PillarRec;
-  addTree: (x: number, z: number, fileName?: string, level?: number) => TreeRec;
+  addTree: (x: number, z: number, fileName?: string, level?: number, pose?: { ry?: number; s?: number }) => TreeRec;
+  /** 按种子 / 密度 / 避让规则批量种一片真实树森林 */
+  plantForest: (input: ForestInput) => TreeRec[];
   addItem: (x: number, z: number, input?: ItemInput) => ItemRec;
   addFlora: (type: FloraType, x: number, z: number, input?: FloraInput) => FloraRec;
 
@@ -832,6 +869,13 @@ export type { GroundTexKind };
    ========================================================= */
 
 export const useSceneStore = create<SceneState>()((set, get) => {
+  /** 带骨骼动画树实例的 mixer 集合（纯运行时，不落存档） */
+  const treeMixers = new Set<THREE.AnimationMixer>();
+  const stopTreeAnimations = (): void => {
+    for (const mixer of treeMixers) mixer.stopAllAction();
+    treeMixers.clear();
+  };
+
   /** 分配单调递增的运行时 id */
   const nextId = (): number => {
     const id = get().idSeq + 1;
@@ -1067,8 +1111,9 @@ export const useSceneStore = create<SceneState>()((set, get) => {
   const surfaceYOf = (x: number, z: number, level: number): number => {
     if (level === 1) {
       const terrain = get().terrainMesh;
-      if (!terrain) return 0;
-      return heightAt(x, z, readTerrainHeights(terrain.geometry));
+      const y = terrain ? heightAt(x, z, readTerrainHeights(terrain.geometry)) : 0;
+      // 海面启用时与指南针同口径：不让树沉到海平面以下
+      return seaFloorY !== null ? Math.max(y, seaFloorY) : y;
     }
     return levelBaseY(level, resolveWallHeight()) + SLAB_LIFT;
   };
@@ -1079,8 +1124,18 @@ export const useSceneStore = create<SceneState>()((set, get) => {
   ): THREE.Object3D => {
     const template = get().models[fileName];
     if (template) {
-      const cloned = template.clone(true);
+      let hasSkinned = false;
+      template.traverse((o) => {
+        if ((o as THREE.SkinnedMesh).isSkinnedMesh) hasSkinned = true;
+      });
+      const cloned = hasSkinned ? cloneSkinned(template) : template.clone(true);
       cloned.userData.fromModel = true;
+      const clips = get().modelAnimations[fileName];
+      if (clips?.length) {
+        const mixer = new THREE.AnimationMixer(cloned);
+        for (const clip of clips) mixer.clipAction(clip).play();
+        treeMixers.add(mixer);
+      }
       return cloned;
     }
     return buildFallbackModel(kind);
@@ -1300,6 +1355,7 @@ export const useSceneStore = create<SceneState>()((set, get) => {
   /* ---------- 恢复 / 捕获 ---------- */
 
   const clearRuntime = (): void => {
+    stopTreeAnimations();
     const state = get();
     const groups = state.groups;
     if (state.cityObject) {
@@ -1527,6 +1583,8 @@ export const useSceneStore = create<SceneState>()((set, get) => {
       const rec: TreeRec = { ...t, id: nid(), object: null };
       const obj = makeModelObject('tree', t.fileName || TREE_DEFAULT_FILE);
       obj.position.set(t.x, surfaceYOf(t.x, t.z, t.level), t.z);
+      if (t.ry !== undefined) obj.rotation.y = t.ry;
+      if (t.s !== undefined) obj.scale.setScalar(t.s);
       obj.userData.treeId = rec.id;
       rec.object = obj;
       return rec;
@@ -1782,6 +1840,8 @@ export const useSceneStore = create<SceneState>()((set, get) => {
       x: t.x,
       z: t.z,
       fileName: t.fileName,
+      ...(t.ry !== undefined ? { ry: t.ry } : {}),
+      ...(t.s !== undefined ? { s: t.s } : {}),
     }));
 
     const items: Item[] = st.items.map((it) => ({
@@ -2577,18 +2637,87 @@ export const useSceneStore = create<SceneState>()((set, get) => {
     return rec;
   };
 
-  const addTreeImpl = (x: number, z: number, fileName?: string, level?: number): TreeRec => {
+  const addTreeImpl = (
+    x: number,
+    z: number,
+    fileName?: string,
+    level?: number,
+    pose?: { ry?: number; s?: number },
+  ): TreeRec => {
     const lvl = normalizeLevel(level ?? useEditorStore.getState().level);
     const file = fileName || TREE_DEFAULT_FILE;
+    const ry = pose?.ry && Number.isFinite(pose.ry) ? pose.ry : undefined;
+    const s = pose?.s && Number.isFinite(pose.s) && pose.s > 0 ? pose.s : undefined;
     const id = nextId();
-    const rec: TreeRec = { id, level: lvl, x, z, fileName: file, object: null };
+    const rec: TreeRec = { id, level: lvl, x, z, fileName: file, ...(ry !== undefined ? { ry } : {}), ...(s !== undefined ? { s } : {}), object: null };
     const obj = makeModelObject('tree', file);
     obj.position.set(x, surfaceYOf(x, z, lvl), z);
+    if (ry !== undefined) obj.rotation.y = ry;
+    if (s !== undefined) obj.scale.setScalar(s);
     obj.userData.treeId = id;
     rec.object = obj;
     get().groups?.trees.add(obj);
     set({ trees: [...get().trees, rec] });
     return rec;
+  };
+
+  /** 确定性伪随机（LCG），保证同一种子复现同一片森林 */
+  const seededRandom = (seed: number): (() => number) => {
+    let state = (Math.floor(seed) >>> 0) || 1;
+    return () => {
+      state = (Math.imul(1664525, state) + 1013904223) >>> 0;
+      return state / 4294967296;
+    };
+  };
+
+  const plantForestImpl = (input: ForestInput): TreeRec[] => {
+    const st = get();
+    const cx = Number.isFinite(input.centerX) ? (input.centerX as number) : 0;
+    const cz = Number.isFinite(input.centerZ) ? (input.centerZ as number) : 0;
+    const radius = THREE.MathUtils.clamp(input.radius ?? 42, 5, 160);
+    const count = Math.max(1, Math.min(300, Math.floor(input.count ?? 28)));
+    const minSpacing = THREE.MathUtils.clamp(input.minSpacing ?? 4.5, 1.5, 20);
+    const rand = seededRandom(input.seed ?? 1);
+    const lvl = normalizeLevel(input.level ?? useEditorStore.getState().level);
+    const models =
+      input.models && input.models.length > 0
+        ? input.models
+        : [useEditorStore.getState().toolOptions.natureModels.tree];
+    const avoid = input.avoidBuildings !== false;
+
+    // 古建占地近似排除区（柱网尺寸 + 出檐 + 树冠安全距）
+    const exclusions: Array<{ x: number; z: number; r: number }> = [];
+    if (avoid) {
+      for (const b of st.buildings) {
+        const w = b.b.x_rooms * b.b.DK + 2 * b.b.platform_extend;
+        const d = b.b.y_rooms * b.b.DK + 2 * b.b.platform_extend;
+        exclusions.push({ x: b.location[0], z: b.location[2], r: Math.hypot(w, d) * 0.5 + 3 });
+      }
+      // 保留地面指南针周边视野
+      exclusions.push({ x: 0, z: 8, r: 9 });
+    }
+
+    const existing = st.trees.map((t) => ({ x: t.x, z: t.z }));
+    const placed: TreeRec[] = [];
+    const maxAttempts = count * 60;
+    for (let attempt = 0; attempt < maxAttempts && placed.length < count; attempt++) {
+      const angle = rand() * Math.PI * 2;
+      const dist = Math.sqrt(rand()) * radius;
+      const x = cx + Math.cos(angle) * dist;
+      const z = cz + Math.sin(angle) * dist;
+      if (exclusions.some((e) => Math.hypot(x - e.x, z - e.z) < e.r)) continue;
+      if (
+        existing.some((t) => Math.hypot(x - t.x, z - t.z) < minSpacing) ||
+        placed.some((t) => Math.hypot(x - t.x, z - t.z) < minSpacing)
+      ) {
+        continue;
+      }
+      const fileName = models[Math.floor(rand() * models.length)];
+      const pose = { ry: rand() * Math.PI * 2, s: 0.78 + rand() * 0.48 };
+      const rec = addTreeImpl(x, z, fileName, lvl, pose);
+      placed.push(rec);
+    }
+    return placed;
   };
 
   const addItemImpl = (x: number, z: number, input: ItemInput = {}): ItemRec => {
@@ -3238,6 +3367,8 @@ export const useSceneStore = create<SceneState>()((set, get) => {
       if (!entry || !rec.object || !isFallbackObject(rec.object)) return rec;
       const obj = makeModelObject('tree', fileName);
       obj.position.set(rec.x, surfaceYOf(rec.x, rec.z, rec.level), rec.z);
+      if (rec.ry !== undefined) obj.rotation.y = rec.ry;
+      if (rec.s !== undefined) obj.scale.setScalar(rec.s);
       obj.userData.treeId = rec.id;
       groups?.trees.remove(rec.object);
       disposeObject(rec.object);
@@ -3492,14 +3623,35 @@ export const useSceneStore = create<SceneState>()((set, get) => {
     flora: [],
     buildings: [],
     models: {},
+    modelAnimations: {},
     idSeq: 0,
 
     attach: attachImpl,
     detach: detachImpl,
     restoreFromData,
     captureSceneData,
-    registerModel: (fileName, object) => {
-      set((s) => ({ models: { ...s.models, [fileName]: object } }));
+    registerModel: (fileName, object, animations) => {
+      set((s) => ({
+        models: { ...s.models, [fileName]: object },
+        modelAnimations: animations?.length
+          ? { ...s.modelAnimations, [fileName]: animations }
+          : s.modelAnimations,
+      }));
+    },
+    animateTreeAnimations: (dt) => {
+      updateTreeWind(dt);
+      // 柳树骨骼风摆也跟随风强：0 静止、1 原速、大风加快（上限 2×）
+      const windScale = Math.min(2, Math.max(0, effectiveWindStrength()));
+      for (const mixer of treeMixers) {
+        const root = mixer.getRoot();
+        if (!(root instanceof THREE.Object3D) || !root.parent) {
+          mixer.stopAllAction();
+          treeMixers.delete(mixer);
+        } else {
+          mixer.timeScale = windScale;
+          mixer.update(dt);
+        }
+      }
     },
 
     addWallChain: addWallChainImpl,
@@ -3517,6 +3669,7 @@ export const useSceneStore = create<SceneState>()((set, get) => {
     addRailingChain: addRailingChainImpl,
     addPillar: addPillarImpl,
     addTree: addTreeImpl,
+    plantForest: plantForestImpl,
     addItem: addItemImpl,
     addFlora: addFloraImpl,
 

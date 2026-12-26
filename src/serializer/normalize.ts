@@ -457,11 +457,15 @@ function pillarValue(value: unknown, field: string): Pillar {
 
 function treeValue(value: unknown, field: string): Tree {
   const r = expectRecord(value, field);
+  const ry = finiteNumber(r.ry, NaN);
+  const s = finiteNumber(r.s, NaN);
   return {
     level: positiveInt(r.level, 1),
     x: requiredNumber(r.x, `${field}.x`),
     z: requiredNumber(r.z, `${field}.z`),
     fileName: textValue(r.fileName, TREE_DEFAULT_FILE),
+    ...(Number.isFinite(ry) ? { ry } : {}),
+    ...(Number.isFinite(s) && s > 0 ? { s } : {}),
   };
 }
 

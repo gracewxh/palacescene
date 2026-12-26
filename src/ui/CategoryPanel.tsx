@@ -5,7 +5,7 @@
  * - Nature：树 / 花 / 草 + 各自导入 .glb + 当前模型名；
  * - Paint：颜色色块 / 材质预设 / 取色器 / 本地图片贴图 / 已导入贴图列表 / 当前笔刷。
  */
-import { useRef, type ChangeEvent } from 'react';
+import { useRef, useState, type ChangeEvent } from 'react';
 import styles from './CategoryPanel.module.css';
 import {
   BUILD_TOOL_ITEMS,
@@ -14,9 +14,11 @@ import {
   numberToHex,
   type CategoryToolItem,
 } from './labels';
-import { useEditorStore } from '../store/useEditorStore';
+import { TREE_WIND_MAX, TREE_WIND_MIN, useEditorStore } from '../store/useEditorStore';
 import { useSceneStore } from '../scene/sceneStore';
 import { useUiStore, type ModelLibKind } from './uiStore';
+import { BUILTIN_TREE_LABELS, BUILTIN_TREE_MODELS } from '../serializer/defaults';
+import { pushHistory } from '../history/historyStore';
 import { loadGlbObject } from '../scene/glbIO';
 import { readImageDataUrl } from './files';
 import {
@@ -68,11 +70,16 @@ export default function CategoryPanel(): JSX.Element | null {
   const importedModels = useUiStore((state) => state.importedModels);
   const tool = useEditorStore((state) => state.tool);
   const options = useEditorStore((state) => state.toolOptions);
+  const treeWindStrength = useEditorStore((state) => state.treeWindStrength);
   const customTextures = useSceneStore((state) => state.meta.customTextures);
 
   const modelInputRef = useRef<HTMLInputElement>(null);
   const importKindRef = useRef<ImportKind>('item');
   const paintInputRef = useRef<HTMLInputElement>(null);
+  const [forestSpecies, setForestSpecies] = useState<string>('mixed');
+  const [forestCount, setForestCount] = useState(28);
+  const [forestRadius, setForestRadius] = useState(42);
+  const [forestSeed, setForestSeed] = useState(1);
 
   if (activeCategory === null) return null;
 
@@ -119,6 +126,26 @@ export default function CategoryPanel(): JSX.Element | null {
   const handlePickModel = (kind: ImportKind, fileName: string): void => {
     applyModelName(kind, fileName);
     useEditorStore.getState().setTool(toolNameOf(kind));
+  };
+
+  /** 按当前参数批量种一片真实树森林（自动避让古建与指南针，单步撤销） */
+  const handlePlantForest = (): void => {
+    const models =
+      forestSpecies === 'mixed'
+        ? [...BUILTIN_TREE_MODELS]
+        : [forestSpecies];
+    const planted = useSceneStore.getState().plantForest({
+      models,
+      count: forestCount,
+      radius: forestRadius,
+      seed: forestSeed,
+    });
+    if (planted.length === 0) {
+      showToast('未找到可种植位置，试试增大范围或减小棵数');
+      return;
+    }
+    pushHistory('种一片森林');
+    showToast(`已种下 ${planted.length} 棵真实树`, 4000);
   };
 
   const handlePaintImage = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
@@ -294,6 +321,78 @@ export default function CategoryPanel(): JSX.Element | null {
                 </div>
               );
             })}
+          </div>
+          <div className={styles.forestBlock} data-forest-panel="true">
+            <div className={styles.miniTitle}>真实树森林</div>
+            <div className={styles.forestRow}>
+              <span>树种</span>
+              <select
+                aria-label="森林树种"
+                value={forestSpecies}
+                onChange={(e) => setForestSpecies(e.target.value)}
+              >
+                <option value="mixed">混合（{BUILTIN_TREE_MODELS.length} 种真实树）</option>
+                {BUILTIN_TREE_MODELS.map((name) => (
+                  <option key={name} value={name}>
+                    {BUILTIN_TREE_LABELS[name]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className={styles.forestRow}>
+              <span>棵数</span>
+              <input
+                type="number"
+                aria-label="森林棵数"
+                min={1}
+                max={300}
+                value={forestCount}
+                onChange={(e) => setForestCount(Number(e.target.value))}
+              />
+              <span>半径 m</span>
+              <input
+                type="number"
+                aria-label="森林半径"
+                min={5}
+                max={160}
+                value={forestRadius}
+                onChange={(e) => setForestRadius(Number(e.target.value))}
+              />
+            </div>
+            <div className={styles.forestRow}>
+              <span>种子</span>
+              <input
+                type="number"
+                aria-label="森林随机种子"
+                min={1}
+                value={forestSeed}
+                onChange={(e) => setForestSeed(Number(e.target.value))}
+              />
+            </div>
+            <div className={styles.forestRow}>
+              <span>风强</span>
+              <input
+                type="range"
+                data-tree-wind
+                aria-label="树叶风强"
+                min={TREE_WIND_MIN}
+                max={TREE_WIND_MAX}
+                step={0.05}
+                value={treeWindStrength}
+                onChange={(e) => useEditorStore.getState().setTreeWindStrength(Number(e.target.value))}
+              />
+              <b className={styles.forestWindValue}>{treeWindStrength.toFixed(2)}</b>
+            </div>
+            <button
+              type="button"
+              className={`${styles.uploadBtn} ${styles.forestBtn}`}
+              onClick={handlePlantForest}
+            >
+              ⬆ 种一片森林
+            </button>
+            <div className={styles.itemTip}>
+              叶片随风摆动 · 开启环境后随风速 / 雨雪联动 · 自动避让古建与指南针
+            </div>
           </div>
         </div>
       )}

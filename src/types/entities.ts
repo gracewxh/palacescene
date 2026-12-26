@@ -196,6 +196,10 @@ export interface Tree {
   x: number;
   z: number;
   fileName: string;
+  /** 绕 Y 轴朝向（弧度，可选；森林散布时用于打散重复感） */
+  ry?: number;
+  /** 缩放倍率（可选；森林散布时用于高矮错落） */
+  s?: number;
 }
 
 /** 家具：位姿 + 朝向 + 高低 + 缩放 + 模型文件名 */
