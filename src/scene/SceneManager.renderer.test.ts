@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { configureRenderer, MAX_PIXEL_RATIO } from './SceneManager';
+import { configureRenderer, MAX_PIXEL_RATIO, SHADOW_QUALITY, snapShadowCenter } from './SceneManager';
 
 /** 只保留 configureRenderer 触碰的字段，避免 node 环境构造真实 WebGL 上下文 */
 interface FakeRenderer {
@@ -39,5 +39,21 @@ describe('SceneManager.configureRenderer', () => {
     expect(r.toneMappingExposure).toBe(1.05);
     expect(r.shadowMap.enabled).toBe(true);
     expect(r.shadowMap.type).toBe(THREE.PCFShadowMap);
+  });
+});
+
+describe('建筑阴影质量与视点跟随', () => {
+  it('阴影贴图与相机范围提供高于 80 texel/m 的精度，且法线偏移不会造成墙脚脱离', () => {
+    expect(SHADOW_QUALITY.mapSize).toBe(4096);
+    expect(SHADOW_QUALITY.cameraHalf).toBe(25);
+    expect(SHADOW_QUALITY.mapSize / (SHADOW_QUALITY.cameraHalf * 2)).toBeGreaterThan(80);
+    expect(SHADOW_QUALITY.normalBias).toBeLessThanOrEqual(0.03);
+    expect(SHADOW_QUALITY.bias).toBeGreaterThan(-0.0003);
+  });
+
+  it('阴影中心按 8m 网格对齐，避免平移时阴影边缘逐帧抖动', () => {
+    expect(snapShadowCenter(new THREE.Vector3(3.9, 1, -2.1)).toArray()).toEqual([0, 0, 0]);
+    expect(snapShadowCenter(new THREE.Vector3(4.1, 1, -11)).toArray()).toEqual([8, 0, -8]);
+    expect(snapShadowCenter(new THREE.Vector3(37, 1, 20)).toArray()).toEqual([40, 0, 24]);
   });
 });

@@ -82,15 +82,31 @@ export interface CoastEnvironmentOptions {
   seaEnabled?: boolean;
 }
 
-function makeSceneRT(w: number, h: number): THREE.WebGLRenderTarget {
+/** HDR 主场景 MSAA 采样数：开启后屋檐 / 栏杆 / 屋脊等斜边获得硬件抗锯齿 */
+export const HDR_MSAA_SAMPLES = 4;
+
+/** 按渲染器物理像素建立渲染目标，避免高 DPI 屏上半分辨率上采样导致建筑发虚 */
+function drawingSizeOf(
+  renderer: THREE.WebGLRenderer,
+  cssWidth: number,
+  cssHeight: number,
+): [number, number] {
+  const dpr = renderer.getPixelRatio?.() ?? 1;
+  return [Math.max(1, Math.round(cssWidth * dpr)), Math.max(1, Math.round(cssHeight * dpr))];
+}
+
+function makeSceneRT(w: number, h: number, samples = 0): THREE.WebGLRenderTarget {
   const rt = new THREE.WebGLRenderTarget(w, h, {
     type: THREE.HalfFloatType,
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     depthBuffer: true,
+    samples,
   });
   rt.depthTexture = new THREE.DepthTexture(w, h);
   rt.depthTexture.type = THREE.UnsignedIntType;
+  // 体积云 / 雨雪 / 树冠遮挡都采样这张深度，MSAA resolve 时必须把深度一并解析出来
+  rt.resolveDepthBuffer = true;
   return rt;
 }
 
@@ -253,7 +269,8 @@ export class CoastEnvironment {
     this.sky = new Sky(this.sunDir);
     // 编辑器相机 far 已设为 8000（与上游一致），天空球半径 6000m 与海面远景雾
     // uFogDensity = 0.00045 可原样生效，无需缩放天空球或改写任何海洋参数。
-    this.ocean = new Ocean(this.sunDir, new THREE.Vector2(this.width, this.height));
+    const [rw, rh] = drawingSizeOf(renderer, this.width, this.height);
+    this.ocean = new Ocean(this.sunDir, new THREE.Vector2(rw, rh));
     this.floor = new Floor(this.sunDir, FLOOR_DEPTH);
     this.particles = new Particles(5000, 160);
 
@@ -278,12 +295,12 @@ export class CoastEnvironment {
     renderer.getClearColor(this.savedClearColor);
     this.savedClearAlpha = renderer.getClearAlpha();
 
-    this.refractionRT = makeSceneRT(this.width, this.height);
-    this.hdrRT = makeSceneRT(this.width, this.height);
+    this.refractionRT = makeSceneRT(rw, rh);
+    this.hdrRT = makeSceneRT(rw, rh, HDR_MSAA_SAMPLES);
     this.bindRefractionTargets();
 
-    this.post = new Post(renderer, this.width, this.height, this.sunDir, OCEAN_CONFIG.deepColor);
-    this.clouds = new Clouds(renderer, this.width, this.height, { scale: 0.5 });
+    this.post = new Post(renderer, rw, rh, this.sunDir, OCEAN_CONFIG.deepColor);
+    this.clouds = new Clouds(renderer, rw, rh, { scale: 0.5 });
 
     this.setCloudsEnabled(true);
     this.setPreset(this.currentPreset);
@@ -304,14 +321,15 @@ export class CoastEnvironment {
     if (w === this.width && h === this.height) return;
     this.width = w;
     this.height = h;
+    const [rw, rh] = drawingSizeOf(this.renderer, w, h);
     disposeRenderTarget(this.refractionRT);
     disposeRenderTarget(this.hdrRT);
-    this.refractionRT = makeSceneRT(w, h);
-    this.hdrRT = makeSceneRT(w, h);
+    this.refractionRT = makeSceneRT(rw, rh);
+    this.hdrRT = makeSceneRT(rw, rh, HDR_MSAA_SAMPLES);
     this.bindRefractionTargets();
-    this.ocean.setResolution(w, h);
-    this.post.setSize(w, h);
-    this.clouds.setSize(w, h);
+    this.ocean.setResolution(rw, rh);
+    this.post.setSize(rw, rh);
+    this.clouds.setSize(rw, rh);
   }
 
   /** 设置海平面高度（世界 Y） */

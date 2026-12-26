@@ -43,11 +43,28 @@ const ORBIT_TARGET = new THREE.Vector3(0, 1, 0);
 const SUN_COLOR = 0xfff0d8;
 const SUN_INTENSITY = 2.5;
 const SUN_POSITION = new THREE.Vector3(32, 44, 20);
-const SHADOW_MAP_SIZE = 2048;
-const SHADOW_CAMERA_HALF = 35;
-const SHADOW_CAMERA_FAR = 130;
-const SHADOW_BIAS = -0.0003;
-const SHADOW_NORMAL_BIAS = 0.05;
+/** 建筑阴影质量参数：361 万像素贴图 + 跟随视点的 ±25m 正交相机 ≈ 82 texel/m */
+export const SHADOW_QUALITY = {
+  mapSize: 4096,
+  cameraHalf: 25,
+  cameraFar: 130,
+  bias: -0.0002,
+  normalBias: 0.025,
+  /** 阴影相机跟随视点时的网格对齐步长（米），避免平移时阴影边缘逐帧抖动 */
+  centerSnap: 8,
+} as const;
+
+/** 阴影相机中心按网格对齐到视点，避免缓慢平移时阴影边缘逐帧抖动 */
+export function snapShadowCenter(
+  target: THREE.Vector3,
+  step: number = SHADOW_QUALITY.centerSnap,
+): THREE.Vector3 {
+  return new THREE.Vector3(
+    Math.round(target.x / step) * step + 0,
+    0,
+    Math.round(target.z / step) * step + 0,
+  );
+}
 
 /** 渲染器像素比上限：编辑器与古建叠加层共用（保证两画布物理分辨率一致） */
 export const MAX_PIXEL_RATIO = 2;
@@ -136,6 +153,10 @@ export class SceneManager {
   /** 画布事件的唯一转发出口（由 ToolManager 实现）；工具自身不注册任何监听 */
   private eventSink: CanvasEventSink | null = null;
   private sunLight: THREE.DirectionalLight | null = null;
+  /** 当前主光方向（太阳 / 月光），供阴影相机跟随时重建主光位置 */
+  private sunDir = SUN_POSITION.clone().normalize();
+  /** 阴影相机中心（按 8m 网格对齐），NaN 表示需要重新同步 */
+  private shadowCenter = new THREE.Vector3(Number.NaN, 0, Number.NaN);
   private hemiLight: THREE.HemisphereLight | null = null;
   private ambientLight: THREE.AmbientLight | null = null;
   private fillLight: THREE.DirectionalLight | null = null;
@@ -374,7 +395,7 @@ export class SceneManager {
     const fill = this.fillLight;
     if (sun === null || hemi === null) return;
     const mapped = editorSunFromOceanSun(sunDir, SUN_POSITION.length());
-    sun.position.copy(mapped.position);
+    this.applySunDirection(mapped.position);
     sun.intensity = mapped.intensity;
     sun.color.copy(mapped.color);
     hemi.intensity = mapped.hemiIntensity;
@@ -444,17 +465,18 @@ export class SceneManager {
     sun.name = 'sun';
     sun.position.copy(SUN_POSITION);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
-    sun.shadow.camera.left = -SHADOW_CAMERA_HALF;
-    sun.shadow.camera.right = SHADOW_CAMERA_HALF;
-    sun.shadow.camera.top = SHADOW_CAMERA_HALF;
-    sun.shadow.camera.bottom = -SHADOW_CAMERA_HALF;
+    sun.shadow.mapSize.set(SHADOW_QUALITY.mapSize, SHADOW_QUALITY.mapSize);
+    sun.shadow.camera.left = -SHADOW_QUALITY.cameraHalf;
+    sun.shadow.camera.right = SHADOW_QUALITY.cameraHalf;
+    sun.shadow.camera.top = SHADOW_QUALITY.cameraHalf;
+    sun.shadow.camera.bottom = -SHADOW_QUALITY.cameraHalf;
     sun.shadow.camera.near = 1;
-    sun.shadow.camera.far = SHADOW_CAMERA_FAR;
-    sun.shadow.bias = SHADOW_BIAS;
-    sun.shadow.normalBias = SHADOW_NORMAL_BIAS;
+    sun.shadow.camera.far = SHADOW_QUALITY.cameraFar;
+    sun.shadow.bias = SHADOW_QUALITY.bias;
+    sun.shadow.normalBias = SHADOW_QUALITY.normalBias;
     sun.shadow.camera.updateProjectionMatrix();
-    scene.add(sun);
+    // target 必须挂进 scene，否则 DirectionalLight 不会使用更新后的中心
+    scene.add(sun, sun.target);
     this.sunLight = sun;
 
     // ---- 环境光 / 半球光 / 补光：固定舒适光照在 applyFixedLighting 中统一驱动 ----
@@ -702,6 +724,29 @@ export class SceneManager {
     this.applyOrbitEnabled();
   }
 
+  /** 更新主光方向并强制同步阴影相机中心（切太阳 / 切预设时调用） */
+  private applySunDirection(dir: THREE.Vector3): void {
+    this.sunDir.copy(dir).normalize();
+    this.shadowCenter.set(Number.NaN, 0, Number.NaN);
+    this.syncSunShadowTransform();
+  }
+
+  /**
+   * 让平行光阴影相机以轨道焦点为中心跟随视点，并按 8m 网格对齐：
+   * 太阳方向与相机位置同步平移，投影方向不变；缩小后的 ±25m 范围始终覆盖当前视野，
+   * 网格对齐避免缓慢平移时阴影边缘逐帧抖动（shadow swimming）。
+   */
+  private syncSunShadowTransform(): void {
+    const sun = this.sunLight;
+    if (sun === null) return;
+    const center = snapShadowCenter(this.orbit?.target ?? ORBIT_TARGET);
+    if (center.x === this.shadowCenter.x && center.z === this.shadowCenter.z) return;
+    this.shadowCenter.copy(center);
+    sun.target.position.copy(center);
+    sun.target.updateMatrixWorld();
+    sun.position.copy(this.sunDir).multiplyScalar(SUN_POSITION.length()).add(sun.target.position);
+  }
+
   /**
    * 编辑器静态基础光照（无海岸 / 无天气时使用；环境层启用时主光由海岸太阳共享）；
    * 天气不再单独设定三时段光照预设与天空，均继承海岸环境层。
@@ -718,7 +763,7 @@ export class SceneManager {
     }
     const preset = TIME_OF_DAY_PRESETS['golden hour'];
     // 太阳方向来自预设，距离沿用阴影相机设计距离，保证阴影投射范围不变
-    sun.position.copy(preset.sunDir).multiplyScalar(SUN_POSITION.length());
+    this.applySunDirection(preset.sunDir);
     sun.color.setHex(preset.sunColor);
     sun.intensity = preset.sunIntensity;
     fill.position.set(-35, 24.5, -28);
@@ -983,6 +1028,7 @@ export class SceneManager {
     // 复制一份再迭代：回调内部可能注销自身（组件卸载），避免迭代中改 Map 影响本帧其余回调
     for (const cb of [...this.frameCallbacks.values()]) cb(dt);
     if (orbit.enabled) orbit.update();
+    this.syncSunShadowTransform();
     // 海岸环境：相机最终位姿确定后推进海面 / 天空 / 粒子并判断是否入水，再渲染
     if (this.coast !== null) this.coast.update(dt, camera);
     this.renderFrame();
