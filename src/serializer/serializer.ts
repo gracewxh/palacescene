@@ -60,6 +60,8 @@ export function createEmptyScene(title: string = DEFAULT_PROJECT_TITLE): SceneDa
     city: null,
     flora: [],
     buildings: [],
+    pascalPonds: [],
+    pascalPools: [],
   };
 }
 

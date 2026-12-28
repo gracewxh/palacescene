@@ -9,7 +9,8 @@ import type { ToolPointerEvent } from './types';
 import { raycastGroundPoint } from './raycast';
 import { useEditorStore } from '../store/useEditorStore';
 import { useSceneStore } from '../scene/sceneStore';
-import { heightsChanged, sculptTerrain, snapshotHeights } from '../builders/terrainBuilder';
+import { heightsChanged, readTerrainHeights, sculptTerrain, snapshotHeights } from '../builders/terrainBuilder';
+import { useWaterStore } from '../pascalWater/waterStore';
 import { pushHistory } from '../history/historyStore';
 
 export class TerrainTool extends BaseTool {
@@ -76,6 +77,8 @@ export class TerrainTool extends BaseTool {
     if (heightsChanged(geo, snap)) {
       geo.computeBoundingSphere();
       geo.computeBoundingBox();
+      // 地形洼地变化后重建 Pascal 池塘水面（地形高度图不含泳池开挖，直接回写即可）
+      useWaterStore.getState().setTerrainHeights(readTerrainHeights(geo));
       if (commit) pushHistory('雕刻地形');
     }
   }

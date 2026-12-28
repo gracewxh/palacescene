@@ -94,6 +94,7 @@ import {
 import { createMaskData, resetMaskData } from '../builders/groundPaintBuilder';
 import { levelBaseY, normalizeLevel, pointInPolygon, resolveWallHeight } from '../builders/shared';
 import { useUiStore } from '../ui/uiStore';
+import { useWaterStore } from '../pascalWater/waterStore';
 import { collectMissingModels } from './missingModels';
 import { effectiveWindStrength, updateTreeWind } from './treeWind';
 import {
@@ -1339,9 +1340,13 @@ export const useSceneStore = create<SceneState>()((set, get) => {
     }
     const geo = createTerrainGeometry();
     const heights = data?.terrainHeights;
-    if (heights && heights.length === TERRAIN_VERTEX_COUNT) {
-      applyTerrainHeights(geo, heights);
-    }
+    const base =
+      heights && heights.length === TERRAIN_VERTEX_COUNT
+        ? Float32Array.from(heights)
+        : new Float32Array(TERRAIN_VERTEX_COUNT);
+    applyTerrainHeights(geo, base);
+    // Pascal 泳池通过地形轮廓开洞实现，高度图始终保持基础地形，不挖池外大坑
+    useWaterStore.getState().setTerrainHeights(base);
     const terrain = buildTerrain({ geometry: geo });
     if (!(terrain instanceof THREE.Mesh)) {
       set({ terrainMesh: null });
@@ -1655,6 +1660,7 @@ export const useSceneStore = create<SceneState>()((set, get) => {
 
     // 地形高度
     rebuildTerrain({ terrainHeights: data.terrainHeights });
+    useWaterStore.getState().replaceAll(data.pascalPonds ?? [], data.pascalPools ?? []);
 
     const groups = get().groups;
     if (groups) {
@@ -1901,6 +1907,8 @@ export const useSceneStore = create<SceneState>()((set, get) => {
       city: st.meta.city ? { ...st.meta.city, transform: { ...st.meta.city.transform } } : null,
       flora,
       buildings,
+      pascalPonds: useWaterStore.getState().ponds,
+      pascalPools: useWaterStore.getState().pools,
     };
   };
 
@@ -1944,12 +1952,14 @@ export const useSceneStore = create<SceneState>()((set, get) => {
     }
     scene.add(root);
     set({ attachedScene: scene, groups });
+    useWaterStore.getState().attach(scene);
     rebuildTerrain();
   };
 
   const detachImpl = (): void => {
     const state = get();
     const scene = state.attachedScene;
+    useWaterStore.getState().detach();
     clearRuntime();
     if (state.groups) {
       scene?.remove(state.groups.root);

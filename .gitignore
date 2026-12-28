@@ -6,6 +6,7 @@ dist-ssr
 *.log
 .DS_Store
 test-results
+test-results-*
 playwright-report
 blob-report
 playwright/.cache

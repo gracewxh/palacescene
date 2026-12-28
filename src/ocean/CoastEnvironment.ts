@@ -28,6 +28,7 @@ import {
   coastGroundY,
 } from '../scene/coastGround';
 import { compassSunDirection } from './solarPath';
+import { hasPascalWater, setPascalWaterSurfaceVisible, setPoolRefractionTarget } from '../pascalWater';
 import {
   TERRAIN_COLS,
   TERRAIN_SEG,
@@ -451,11 +452,22 @@ export class CoastEnvironment {
     const particleVisibility = particles.map((p) => p.visible);
     for (const p of particles) p.visible = false;
 
-    // Pass A：折射背景（仅完整海岸且非水下时执行；无海面层时无需折射帧）
-    if (this.seaEnabled && !this.underwater) {
+    // Pass A：折射背景（海面或 Pascal 泳池存在且非水下时执行；隐藏水面，保留瓷砖池衬与地形）
+    const hasWater = hasPascalWater(scene);
+    if ((this.seaEnabled || hasWater) && !this.underwater) {
       this.applyPassVisibility(true);
+      if (hasWater) setPascalWaterSurfaceVisible(scene, false);
       renderer.setRenderTarget(this.refractionRT);
       renderer.render(scene, camera);
+      if (hasWater) {
+        setPascalWaterSurfaceVisible(scene, true);
+        setPoolRefractionTarget(
+          this.refractionRT.texture,
+          this.refractionRT.depthTexture,
+          this.refractionRT.width,
+          this.refractionRT.height,
+        );
+      }
     }
 
     // Pass B：完整场景（含海面，无海岸时仅天空 + 建筑）→ HDR 缓冲

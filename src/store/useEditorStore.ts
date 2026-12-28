@@ -27,6 +27,7 @@ import {
 } from '../serializer/serializer';
 import { DEFAULT_COAST_SEA_LEVEL, clampCoastSeaLevel } from '../scene/coastDefaults';
 import { DEFAULT_OCEAN_PRESET } from '../ocean/presets';
+import { useWaterStore } from '../pascalWater/waterStore';
 import type { OceanParamValue, OceanParamValues } from '../ocean/oceanParams';
 import {
   DOOR_DEFAULTS,
@@ -343,8 +344,14 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
   setHint: (hint) => set({ hint }),
   setCursor: (cursor) => set({ cursor }),
   setMeasure: (measure) => set({ measure: measure ? { ...measure } : null }),
-  setSelection: (selection) => set({ selection: selection ? { ...selection } : null }),
-  clearSelection: () => set({ selection: null }),
+  setSelection: (selection) => {
+    if (selection) useWaterStore.getState().selectWater(null);
+    set({ selection: selection ? { ...selection } : null });
+  },
+  clearSelection: () => {
+    useWaterStore.getState().selectWater(null);
+    set({ selection: null });
+  },
   setDecorType: (decorType) => set({ decorType }),
   setSelectedDecor: (selectedDecorId) => set({ selectedDecorId }),
   // 环境层与 2D / 分屏互斥：切到非 3D 视图自动关闭环境，恢复默认编辑器

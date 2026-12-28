@@ -29,6 +29,14 @@ import {
   zoomOrthoHalfHeight,
 } from './viewCamera';
 import type { PointerCameraViewport } from './viewCamera';
+import {
+  hasPascalWater,
+  poolWaveSimulation,
+  setPondSunDirection,
+  setPascalWaterSurfaceVisible,
+  setPoolRefractionTarget,
+  useWaterStore,
+} from '../pascalWater';
 
 const BACKGROUND_COLOR = 0x1b1b1b;
 
@@ -207,6 +215,8 @@ export class SceneManager {
   private envSeaEnabled = false;
   /** 地面指南针（随环境层启用，关闭环境时完整移除） */
   private compass: GroundCompass | null = null;
+  /** 默认编辑器下 Pascal 泳池的屏幕折射副本（不含水面，保留瓷砖池衬与地形） */
+  private waterRefractionRT: THREE.WebGLRenderTarget | null = null;
 
   private constructor() {}
 
@@ -580,6 +590,8 @@ export class SceneManager {
     }
     this.environmentTarget?.dispose();
     this.environmentTarget = null;
+    this.waterRefractionRT?.dispose();
+    this.waterRefractionRT = null;
 
     if (this.renderer !== null) {
       const canvas = this.renderer.domElement;
@@ -958,6 +970,57 @@ export class SceneManager {
     };
   }
 
+  /**
+   * 默认编辑器（无 CoastEnvironment）下的 Pascal 水体折射 Pass：
+   * 先隐藏水面、保留瓷砖池底 / 池壁与地形水底渲染到离屏 RT，再把颜色 + 深度交给池水材质。
+   */
+  private renderWaterRefraction(
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    camera: THREE.Camera,
+    width: number,
+    height: number,
+  ): void {
+    if (!hasPascalWater(scene)) return;
+    const dpr = renderer.getPixelRatio?.() ?? 1;
+    const rw = Math.max(1, Math.round(width * dpr));
+    const rh = Math.max(1, Math.round(height * dpr));
+    if (this.waterRefractionRT === null) {
+      const rt = new THREE.WebGLRenderTarget(rw, rh, {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        depthBuffer: true,
+      });
+      rt.depthTexture = new THREE.DepthTexture(rw, rh);
+      rt.depthTexture.type = THREE.UnsignedIntType;
+      this.waterRefractionRT = rt;
+    } else if (this.waterRefractionRT.width !== rw || this.waterRefractionRT.height !== rh) {
+      this.waterRefractionRT.setSize(rw, rh);
+      this.waterRefractionRT.depthTexture?.dispose();
+      const depth = new THREE.DepthTexture(rw, rh);
+      depth.type = THREE.UnsignedIntType;
+      this.waterRefractionRT.depthTexture = depth;
+    }
+    const savedScissor = renderer.getScissorTest();
+    renderer.setScissorTest(false);
+    renderer.setRenderTarget(this.waterRefractionRT);
+    setPascalWaterSurfaceVisible(scene, false);
+    renderer.render(scene, camera);
+    setPascalWaterSurfaceVisible(scene, true);
+    renderer.setRenderTarget(null);
+    renderer.setScissorTest(savedScissor);
+    const near = camera instanceof THREE.PerspectiveCamera ? camera.near : undefined;
+    const far = camera instanceof THREE.PerspectiveCamera ? camera.far : undefined;
+    setPoolRefractionTarget(
+      this.waterRefractionRT.texture,
+      this.waterRefractionRT.depthTexture,
+      rw,
+      rh,
+      near,
+      far,
+    );
+  }
+
   /** 按当前视图模式渲染一帧：3D 全屏 / 2D 全屏 / 分屏（左 3D 透视 + 右 2D 俯视） */
   private renderFrame(): void {
     const renderer = this.renderer;
@@ -990,6 +1053,7 @@ export class SceneManager {
         this.coast.render(renderer, scene, camera, this.weather ?? undefined);
         return;
       }
+      this.renderWaterRefraction(renderer, scene, camera, w, h);
       renderer.render(scene, camera);
       return;
     }
@@ -1002,6 +1066,7 @@ export class SceneManager {
     renderer.setScissor(0, 0, split.leftWidth, h);
     camera.aspect = split.aspect3d;
     camera.updateProjectionMatrix();
+    if (this.coast === null) this.renderWaterRefraction(renderer, scene, camera, split.leftWidth, h);
     renderer.render(scene, camera);
 
     renderer.setViewport(split.rightX, 0, split.rightWidth, h);
@@ -1029,6 +1094,12 @@ export class SceneManager {
     for (const cb of [...this.frameCallbacks.values()]) cb(dt);
     if (orbit.enabled) orbit.update();
     this.syncSunShadowTransform();
+    // Pascal 池塘 / 泳池：推进水面波纹、锦鲤游动与泳池 GPU 高度场模拟
+    if (useWaterStore.getState().ponds.length > 0 || useWaterStore.getState().pools.length > 0) {
+      setPondSunDirection(this.sunDir);
+      useWaterStore.getState().tick(dt);
+      if (useWaterStore.getState().pools.length > 0) poolWaveSimulation.update(renderer, dt);
+    }
     // 海岸环境：相机最终位姿确定后推进海面 / 天空 / 粒子并判断是否入水，再渲染
     if (this.coast !== null) this.coast.update(dt, camera);
     this.renderFrame();

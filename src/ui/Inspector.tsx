@@ -72,6 +72,8 @@ import { CUSTOM_TEX_FALLBACK_COLOR, PAINT_PRESETS, makeCustomTextureId } from '.
 import type { CustomTexture, Selection } from '../types';
 import type { BuildingRec } from '../building/types';
 import { BuildingEditor } from './BuildingEditor';
+import WaterEditor from './WaterEditor';
+import { useWaterStore } from '../pascalWater/waterStore';
 
 /* =========================================================
    通用小组件与派生辅助
@@ -1282,6 +1284,7 @@ function findEntity(
 
 function Inspector(): JSX.Element {
   const selection = useEditorStore((state) => state.selection);
+  const waterSelected = useWaterStore((state) => state.selected);
   const collapsed = useUiStore((state) => state.collapsed.inspector);
   const toggleCollapsed = useUiStore((state) => state.toggleCollapsed);
   const showToast = useUiStore((state) => state.showToast);
@@ -1439,11 +1442,13 @@ function Inspector(): JSX.Element {
       />
       {!collapsed && (
         <div className={styles.body}>
-          {entity === null ? (
+          {waterSelected !== null ? (
+            <WaterEditor />
+          ) : entity === null ? (
             <div className={styles.empty} data-inspector-empty>
               未选择元素
               <br />
-              <b>提示：</b>切到「选择」工具，点击任意窗户即可在这里实时调节尺寸、窗台高与开合角度。
+              <b>提示：</b>切到「选择」工具，点击窗户 / 池塘 / 泳池即可在这里实时调节属性。
             </div>
           ) : (
             renderEditor(entity)

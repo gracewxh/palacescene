@@ -337,7 +337,7 @@ describe('ToolManager：统一分发与生命周期', () => {
         'building_step',
       ]),
     );
-    expect(ids).toHaveLength(20);
+    expect(ids).toHaveLength(22);
     expect(manager.hasTool('walk')).toBe(false);
   });
 

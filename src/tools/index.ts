@@ -20,6 +20,8 @@ import { MeasureTool } from './MeasureTool';
 import { BuildingTool } from './BuildingTool';
 import { BuildingDecorTool } from './BuildingDecorTool';
 import { BuildingStepTool } from './BuildingStepTool';
+import { PondTool } from './PondTool';
+import { PoolTool } from './PoolTool';
 
 export { ToolManager } from './ToolManager';
 export type { ToolManagerOptions } from './ToolManager';
@@ -45,6 +47,8 @@ export { MeasureTool } from './MeasureTool';
 export { BuildingTool } from './BuildingTool';
 export { BuildingDecorTool } from './BuildingDecorTool';
 export { BuildingStepTool } from './BuildingStepTool';
+export { PondTool } from './PondTool';
+export { PoolTool } from './PoolTool';
 export type { BuildingPick } from './raycast';
 export { snapPoint, collectSnapRefs, SNAP_SIZE, SNAP_REF_DIST, SNAP_ANGLE_STEP } from './snap';
 export {
@@ -81,5 +85,7 @@ export function createDefaultTools(): Tool[] {
     new BuildingTool(),
     new BuildingDecorTool(),
     new BuildingStepTool(),
+    new PondTool(),
+    new PoolTool(),
   ];
 }

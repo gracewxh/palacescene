@@ -4,10 +4,12 @@
 import type { Selection } from '../types';
 import { BaseTool } from './BaseTool';
 import type { ToolKeyEvent } from './types';
-import { pickEntityAt } from './raycast';
+import { pickEntityAt, raycasterFromEvent } from './raycast';
 import { useEditorStore } from '../store/useEditorStore';
 import { useSceneStore } from '../scene/sceneStore';
 import { pushHistory } from '../history/historyStore';
+import { useWaterStore } from '../pascalWater/waterStore';
+import type * as THREE from 'three';
 
 const DELETE_LABELS: Record<Selection['kind'], string> = {
   window: '窗户',
@@ -28,7 +30,7 @@ export class SelectTool extends BaseTool {
   readonly id = 'select' as const;
   protected readonly cursor = 'default';
   protected readonly hintText =
-    '点击选择墙 / 门窗 / 楼梯 / 屋顶等构件 · Delete 删除选中对象 · ESC 清空选择 · Ctrl+Z 撤销';
+    '点击选择墙 / 门窗 / 池塘 / 泳池等对象 · Delete 删除选中对象 · ESC 清空选择 · Ctrl+Z 撤销';
 
   onPointerDown(event: Parameters<BaseTool['onPointerDown']>[0]): void {
     if (event.button !== undefined && event.button !== 0) return;
@@ -46,13 +48,50 @@ export class SelectTool extends BaseTool {
     if (!click) return; // 拖拽旋转视角不算点击
 
     const ed = useEditorStore.getState();
+    const water = this.pickPascalWater(event);
+    if (water) {
+      // 先清旧实体选中（clearSelection 会连带清空水体选中），再选中水体
+      ed.clearSelection();
+      useWaterStore.getState().selectWater(water);
+      return;
+    }
+    useWaterStore.getState().selectWater(null);
     const hit = pickEntityAt(this.ctx, event);
     if (hit) ed.setSelection(hit);
     else ed.clearSelection();
   }
 
+  private pickPascalWater(event: Parameters<BaseTool['onPointerUp']>[0]): { kind: 'pond' | 'pool'; id: string } | null {
+    const root = this.ctx?.scene.getObjectByName('pascal-water');
+    if (!root || !this.ctx) return null;
+    const raycaster = raycasterFromEvent(this.ctx, event);
+    if (!raycaster) return null;
+    this.ctx.scene.updateMatrixWorld(true);
+    const hits = raycaster.intersectObjects([root], true);
+    for (const hit of hits) {
+      let cur: THREE.Object3D | null = hit.object;
+      let id: string | null = null;
+      let isPool = false;
+      while (cur && cur !== root.parent) {
+        if (typeof cur.userData['waterId'] === 'string') id = cur.userData['waterId'] as string;
+        if (cur.userData['isPascalPool'] === true) isPool = true;
+        if (cur.userData['isPascalPond'] === true) isPool = false;
+        cur = cur.parent;
+      }
+      if (id !== null) return { kind: isPool ? 'pool' : 'pond', id };
+    }
+    return null;
+  }
+
   override onKeyDown(event: ToolKeyEvent): boolean {
     if (event.key !== 'Delete' && event.key !== 'Backspace') return false;
+    const waterStore = useWaterStore.getState();
+    if (waterStore.selected) {
+      const label = waterStore.selected.kind === 'pond' ? 'Pascal 池塘' : 'Pascal 泳池';
+      waterStore.removeWater(waterStore.selected.id);
+      pushHistory(`删除${label}`);
+      return true;
+    }
     const ed = useEditorStore.getState();
     const sel = ed.selection;
     if (!sel) return false;

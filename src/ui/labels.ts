@@ -187,19 +187,31 @@ export const BUILD_TOOL_ITEMS: readonly CategoryToolItem[] = [
     en: 'Steps',
     title: '古建踏跺：点一根额枋或依次点两根相邻檐柱，在开间中间增删踏跺（再点删除）',
   },
+  {
+    tool: 'pool',
+    label: '泳池',
+    en: 'Pool',
+    title: 'Pascal 瓷砖泳池：点击地面放置，右侧检查器调水预设 / 瓷砖 / 波浪',
+  },
 ];
 
 export const NATURE_TOOL_ITEMS: readonly CategoryToolItem[] = [
   { tool: 'tree', label: '树', en: 'Tree', title: '种树（支持导入本地 .glb）' },
   { tool: 'flower', label: '花', en: 'Flower', title: '种花（支持导入本地 .glb）' },
   { tool: 'grass', label: '草', en: 'Grass', title: '种草（支持导入本地 .glb）' },
+  {
+    tool: 'pond',
+    label: '池塘',
+    en: 'Pond',
+    title: 'Pascal 池塘：点击洼地按盆地蓄水，右侧调水位 / 水质 / 睡莲锦鲤',
+  },
 ];
 
 /** 各分类归属的工具（用于 Dock 分类按钮的高亮 / 顶部分类判断） */
 export const CATEGORY_TOOLS: Record<EditorCategory, readonly ToolName[]> = {
   build: BUILD_TOOL_ITEMS.map((item) => item.tool),
   items: ['item'],
-  nature: ['tree', 'flower', 'grass'],
+  nature: ['tree', 'flower', 'grass', 'pond'],
   paint: ['paint'],
 };
 
@@ -220,7 +232,7 @@ export const BUILD_STYLE_OPTIONS: ReadonlyArray<{
   { value: 'ancient', label: '古代建筑', title: '古代建筑：古建 / 古建装修 / 古建踏跺' },
 ];
 
-const BUILD_SITE_TOOLS: ReadonlySet<ToolName> = new Set(['terrain', 'path_paint']);
+const BUILD_SITE_TOOLS: ReadonlySet<ToolName> = new Set(['terrain', 'path_paint', 'pool']);
 const BUILD_ANCIENT_TOOLS: ReadonlySet<ToolName> = new Set([
   'building',
   'building_decor',

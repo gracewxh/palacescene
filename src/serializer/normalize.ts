@@ -11,6 +11,7 @@
 import { normalizeBData } from '../building/core/spec';
 import { normalizeDecorList } from '../building/decor';
 import type { BuildingInstance, BuildingRec } from '../building/types';
+import type { PascalPool, PascalPond, PondProp, PoolFinish, PoolShape, WaterPreset, WaterQuality } from '../pascalWater/types';
 import type {
   CityScene,
   CityTransform,
@@ -625,7 +626,7 @@ export function normalizeScene(value: unknown): SceneData {
     if (parsed) flora.push(parsed);
   }
 
-  return {
+  const result: SceneData = {
     format: PROJECT_FORMAT,
     version: PROJECT_FORMAT_VERSION,
     title: normalizeTitle(value.title),
@@ -658,6 +659,98 @@ export function normalizeScene(value: unknown): SceneData {
     flora,
     buildings: buildingsValue(value.buildings),
   };
+  // 可选 Pascal 水体字段：仅在存档中出现时才规范化输出，保持旧存档字段集合与往返一致
+  if (value.pascalPonds !== undefined) result.pascalPonds = pascalPondsValue(value.pascalPonds);
+  if (value.pascalPools !== undefined) result.pascalPools = pascalPoolsValue(value.pascalPools);
+  return result;
+}
+
+const WATER_QUALITIES: readonly WaterQuality[] = ['pure', 'clear', 'deep', 'swampy'];
+const WATER_PRESETS: readonly WaterPreset[] = ['crystal-clear', 'vivid-aqua', 'tropical-lagoon'];
+const POOL_SHAPES: readonly PoolShape[] = ['rectangle', 'circle', 'lap-rectangle', 'kidney', 'lagoon', 'roman', 'l-shape'];
+const POOL_FINISHES: readonly PoolFinish[] = [
+  'clean-white-plaster', 'clean-pale-blue-plaster', 'white-plaster', 'quartz-white',
+  'quartz-blue-gray', 'natural-pebble-aqua', 'natural-pebble-gray', 'sand-plaster',
+  'sand-quartz', 'sandy-pebble', 'golden-pebble', 'polished-aggregate-blue',
+  'glass-bead-aqua', 'light-mosaic', 'blue-mosaic', 'dark-mosaic',
+];
+
+function finiteOr(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function pascalPondsValue(raw: unknown): PascalPond[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PascalPond[] = [];
+  for (const item of raw) {
+    if (!isRecord(item) || typeof item['id'] !== 'string') continue;
+    const seed = item['seed'];
+    const seedPair: [number, number] = Array.isArray(seed) && seed.length === 2
+      ? [finiteOr(seed[0], 0), finiteOr(seed[1], 0)]
+      : [0, 0];
+    const quality = WATER_QUALITIES.includes(item['quality'] as WaterQuality)
+      ? item['quality'] as WaterQuality : 'clear';
+    const shoreline = item['shoreline'] === 'rocky' ? 'rocky' : 'soft';
+    const props: PondProp[] = [];
+    if (Array.isArray(item['props'])) {
+      for (const p of item['props']) {
+        if (!isRecord(p) || typeof p['id'] !== 'string') continue;
+        const pos = p['position'];
+        if (!Array.isArray(pos) || pos.length !== 2) continue;
+        props.push({
+          id: p['id'],
+          kind: p['kind'] === 'koi' ? 'koi' : 'water-lily',
+          position: [finiteOr(pos[0], 0), finiteOr(pos[1], 0)],
+          yaw: finiteOr(p['yaw'], 0),
+          scale: Math.max(0.2, finiteOr(p['scale'], 1)),
+        });
+      }
+    }
+    out.push({
+      id: item['id'],
+      seed: seedPair,
+      waterLevel: typeof item['waterLevel'] === 'number' && Number.isFinite(item['waterLevel'])
+        ? item['waterLevel'] : null,
+      quality,
+      shoreline,
+      props,
+      name: typeof item['name'] === 'string' ? item['name'] : undefined,
+    });
+  }
+  return out;
+}
+
+function pascalPoolsValue(raw: unknown): PascalPool[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PascalPool[] = [];
+  for (const item of raw) {
+    if (!isRecord(item) || typeof item['id'] !== 'string') continue;
+    const overrides: Partial<Record<string, number | string>> = {};
+    if (isRecord(item['waterOverrides'])) {
+      for (const [k, v] of Object.entries(item['waterOverrides'])) {
+        if (typeof v === 'number' && Number.isFinite(v)) overrides[k] = v;
+        else if (typeof v === 'string') overrides[k] = v;
+      }
+    }
+    out.push({
+      id: item['id'],
+      x: finiteOr(item['x'], 0),
+      z: finiteOr(item['z'], 0),
+      rx: Math.max(0.5, finiteOr(item['rx'], 4)),
+      rz: Math.max(0.5, finiteOr(item['rz'], 2.5)),
+      depth: Math.max(0.3, finiteOr(item['depth'], 1.5)),
+      waterLevel: finiteOr(item['waterLevel'], -0.12),
+      shape: POOL_SHAPES.includes(item['shape'] as PoolShape) ? item['shape'] as PoolShape : 'rectangle',
+      interiorFinish: POOL_FINISHES.includes(item['interiorFinish'] as PoolFinish)
+        ? item['interiorFinish'] as PoolFinish : 'light-mosaic',
+      waterPreset: WATER_PRESETS.includes(item['waterPreset'] as WaterPreset)
+        ? item['waterPreset'] as WaterPreset : 'crystal-clear',
+      waterMode: item['waterMode'] === 'calm' || item['waterMode'] === 'storm' ? item['waterMode'] : 'base',
+      waterOverrides: Object.keys(overrides).length > 0 ? overrides : undefined,
+      name: typeof item['name'] === 'string' ? item['name'] : undefined,
+    });
+  }
+  return out;
 }
 
 /** 校验根节点的 format / version（validateProject 与读档共用的快速前置检查） */

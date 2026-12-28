@@ -291,6 +291,95 @@ export function heightsChanged(geo: THREE.BufferGeometry, snapshot: ArrayLike<nu
    splat 材质（草 / 沙 / 岩 + 路 / 河遮罩）
    --------------------------------------------------------- */
 
+/* ---------------------------------------------------------
+   Pascal 泳池地形开洞：轮廓内片元丢弃，池外地面保持原高度
+   --------------------------------------------------------- */
+const MAX_POOL_CUTOUTS = 8;
+const MAX_POOL_CUTOUT_POINTS = 64;
+const CUTOUT_POINT_CAPACITY = MAX_POOL_CUTOUTS * MAX_POOL_CUTOUT_POINTS;
+
+export const terrainPoolCutoutUniforms = {
+  uPoolCutoutPoints: {
+    value: Array.from({ length: CUTOUT_POINT_CAPACITY }, () => new THREE.Vector2(0, 0)),
+  },
+  uPoolCutoutCounts: { value: new Int32Array(MAX_POOL_CUTOUTS) },
+};
+
+/** 更新泳池轮廓裁剪多边形（世界 XZ）；不修改地形高度图，池外完全平整 */
+export function setTerrainPoolCutouts(
+  outlines: ReadonlyArray<ReadonlyArray<readonly [number, number]>>,
+): void {
+  const points = terrainPoolCutoutUniforms.uPoolCutoutPoints.value;
+  const counts = terrainPoolCutoutUniforms.uPoolCutoutCounts.value;
+  counts.fill(0);
+  for (let p = 0; p < Math.min(outlines.length, MAX_POOL_CUTOUTS); p += 1) {
+    const poly = outlines[p]!;
+    const n = Math.min(poly.length, MAX_POOL_CUTOUT_POINTS);
+    counts[p] = n;
+    for (let i = 0; i < n; i += 1) {
+      points[p * MAX_POOL_CUTOUT_POINTS + i]!.set(poly[i]![0], poly[i]![1]);
+    }
+  }
+}
+
+const POOL_CUTOUT_GLSL = /* glsl */ `
+uniform vec2 uPoolCutoutPoints[${CUTOUT_POINT_CAPACITY}];
+uniform int uPoolCutoutCounts[${MAX_POOL_CUTOUTS}];
+bool pascalInsidePoolCutout(vec2 p) {
+  for (int pool = 0; pool < ${MAX_POOL_CUTOUTS}; pool++) {
+    int count = uPoolCutoutCounts[pool];
+    if (count < 3) continue;
+    bool inside = false;
+    int base = pool * ${MAX_POOL_CUTOUT_POINTS};
+    for (int i = 0; i < ${MAX_POOL_CUTOUT_POINTS}; i++) {
+      if (i >= count) break;
+      int j = i == 0 ? count - 1 : i - 1;
+      vec2 a = uPoolCutoutPoints[base + i];
+      vec2 b = uPoolCutoutPoints[base + j];
+      if (((a.y > p.y) != (b.y > p.y)) &&
+          (p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x)) inside = !inside;
+    }
+    if (inside) return true;
+  }
+  return false;
+}
+`;
+
+/** 给地形材质注入轮廓裁剪（幂等，兼容已有 onBeforeCompile） */
+export function installTerrainPoolCutout(terrain: THREE.Object3D): void {
+  if (terrain.userData.poolCutoutInstalled === true) return;
+  const material = (terrain as THREE.Mesh).material;
+  if (!material) return;
+  const materials = Array.isArray(material) ? material : [material];
+  for (const mat of materials) {
+    const prevCompile = mat.onBeforeCompile.bind(mat);
+    const prevKey = mat.customProgramCacheKey.bind(mat);
+    mat.onBeforeCompile = (shader, renderer) => {
+      prevCompile(shader, renderer);
+      shader.uniforms.uPoolCutoutPoints = terrainPoolCutoutUniforms.uPoolCutoutPoints;
+      shader.uniforms.uPoolCutoutCounts = terrainPoolCutoutUniforms.uPoolCutoutCounts;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vPoolCutoutPos;')
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvPoolCutoutPos = (modelMatrix * vec4(position, 1.0)).xz;',
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>\nvarying vec2 vPoolCutoutPos;\n${POOL_CUTOUT_GLSL}`,
+        )
+        .replace(
+          '#include <clipping_planes_fragment>',
+          '#include <clipping_planes_fragment>\nif (pascalInsidePoolCutout(vPoolCutoutPos)) discard;',
+        );
+    };
+    mat.customProgramCacheKey = () => `${prevKey()}-pascal-pool-cutout`;
+    mat.needsUpdate = true;
+  }
+  terrain.userData.poolCutoutInstalled = true;
+}
+
 export function terrainSplatMaterial(opts: TerrainSplatOptions): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -414,5 +503,6 @@ export function buildTerrain(params: BuildTerrainParams = {}): THREE.Object3D {
   mesh.name = 'terrain';
   mesh.receiveShadow = true;
   mesh.userData.isTerrain = true;
+  installTerrainPoolCutout(mesh);
   return mesh;
 }
