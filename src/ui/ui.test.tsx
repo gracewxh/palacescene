@@ -38,6 +38,7 @@ const { fakeManager, fakeCalls } = vi.hoisted(() => {
     setViewMode: (mode: string) => {
       calls.viewModes.push(mode);
     },
+    setCompassOptions: noop,
   };
   return { fakeManager: manager, fakeCalls: calls };
 });
@@ -68,11 +69,13 @@ function resetStores(): void {
     measure: null,
     viewMode: '3d',
     levelDisplayMode: 'ghost',
+    environmentEnabled: editorInitial.environmentEnabled,
     envHour: 12,
   });
   useUiStore.setState({
     collapsed: { ...uiInitial.collapsed },
     activeCategory: null,
+    buildStyle: 'modern',
     toast: null,
     contextMenu: null,
     confirmState: null,
@@ -80,6 +83,7 @@ function resetStores(): void {
     importedModels: { tree: [], grass: [], flower: [], item: [] },
     walkLocked: false,
     interactPrompt: null,
+    envPanelPos: null,
   });
   useProjectStore.setState({
     open: projectInitial.open,
@@ -379,8 +383,17 @@ describe('App 界面装配（jsdom 真实挂载）', () => {
     expect(container.textContent).toContain('当前模型：');
 
     click(container.querySelector('[data-category="nature"]'));
+    expect(container.querySelector('[data-cat="nature"]')).not.toBeNull();
+    // 树 / 花 / 草的选项位于右侧下一级浮动菜单（与地形 / 建墙同构）
+    click(container.querySelector('[data-category-panel="nature"] [data-tool="tree"]'));
+    expect(useEditorStore.getState().tool).toBe('tree');
+    expect(container.querySelector('[data-panel="nature-tree"]')).not.toBeNull();
     expect(container.textContent).toContain('默认小树');
+    click(container.querySelector('[data-category-panel="nature"] [data-tool="grass"]'));
+    expect(container.querySelector('[data-panel="nature-grass"]')).not.toBeNull();
     expect(container.textContent).toContain('内置草丛');
+    click(container.querySelector('[data-category-panel="nature"] [data-tool="flower"]'));
+    expect(container.querySelector('[data-panel="nature-flower"]')).not.toBeNull();
     expect(container.textContent).toContain('内置花朵');
 
     click(container.querySelector('[data-category="paint"]'));
@@ -402,6 +415,76 @@ describe('App 界面装配（jsdom 真实挂载）', () => {
     click(wallBtn);
     expect(useEditorStore.getState().tool).toBe('wall');
     expect(byPanel(container, 'wall')).not.toBeNull();
+  });
+
+  it('切换分类时复位不属于新分类的工具，旧工具子面板不残留', () => {
+    const container = mountApp();
+    click(container.querySelector('[data-category="build"]'));
+    click(container.querySelector('[data-category-panel="build"] [data-tool="terrain"]'));
+    expect(useEditorStore.getState().tool).toBe('terrain');
+    expect(byPanel(container, 'terrain')).not.toBeNull();
+
+    // 复现：Build → 地形 → Nature，地形模式浮动菜单应消失
+    click(container.querySelector('[data-category="nature"]'));
+    expect(useUiStore.getState().activeCategory).toBe('nature');
+    expect(useEditorStore.getState().tool).toBe('select');
+    expect(byPanel(container, 'terrain')).toBeNull();
+    expect(container.querySelector('[data-category-panel="nature"]')).not.toBeNull();
+
+    click(container.querySelector('[data-category-panel="nature"] [data-tool="tree"]'));
+    expect(byPanel(container, 'nature-tree')).not.toBeNull();
+
+    // 切回 Build：自然子面板与树工具一并收起
+    click(container.querySelector('[data-category="build"]'));
+    expect(useEditorStore.getState().tool).toBe('select');
+    expect(byPanel(container, 'nature-tree')).toBeNull();
+
+    // Paint 分类仍自动进入涂刷工具
+    click(container.querySelector('[data-category="paint"]'));
+    expect(useEditorStore.getState().tool).toBe('paint');
+  });
+
+  it('Build 浮动菜单的分段控件在现代 / 古代建筑之间切换工具列表', () => {
+    const container = mountApp();
+    click(container.querySelector('[data-category="build"]'));
+    const buildPanel = container.querySelector('[data-category-panel="build"]');
+    const segmented = buildPanel?.querySelector('[aria-label="建筑体系"]');
+    expect(segmented).not.toBeNull();
+    expect(segmented?.getAttribute('data-build-style')).toBe('modern');
+    expect(
+      segmented?.querySelector('[data-build-style-option="modern"]')?.getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(buildPanel?.textContent).toContain('建墙');
+    expect(buildPanel?.textContent).not.toContain('古建装修');
+
+    // 选中现代工具后切到古代：工具复位、旧子面板消失，列表切换为古建工具
+    click(buildPanel?.querySelector('[data-tool="wall"]') ?? null);
+    expect(byPanel(container, 'wall')).not.toBeNull();
+    click(segmented?.querySelector('[data-build-style-option="ancient"]') ?? null);
+    expect(useUiStore.getState().buildStyle).toBe('ancient');
+    expect(useEditorStore.getState().tool).toBe('select');
+    expect(byPanel(container, 'wall')).toBeNull();
+    expect(buildPanel?.textContent).toContain('古建装修');
+    expect(buildPanel?.textContent).toContain('古建踏跺');
+    expect(buildPanel?.textContent).not.toContain('建墙');
+    // 场地工具两种体系共有
+    expect(buildPanel?.textContent).toContain('地形');
+    expect(buildPanel?.textContent).toContain('绘制地形');
+
+    click(segmented?.querySelector('[data-build-style-option="modern"]') ?? null);
+    expect(useUiStore.getState().buildStyle).toBe('modern');
+    expect(buildPanel?.textContent).toContain('建墙');
+    expect(buildPanel?.textContent).not.toContain('古建装修');
+  });
+
+  it('收起分类浮层（✕ / 再点同分类）不清空当前工具的子面板', () => {
+    const container = mountApp();
+    click(container.querySelector('[data-category="build"]'));
+    click(container.querySelector('[data-category-panel="build"] [data-tool="terrain"]'));
+    click(container.querySelector('[aria-label="关闭分类面板"]'));
+    expect(useUiStore.getState().activeCategory).toBeNull();
+    expect(useEditorStore.getState().tool).toBe('terrain');
+    expect(byPanel(container, 'terrain')).not.toBeNull();
   });
 
   it('楼层面板可添加楼层、切换楼层', () => {
@@ -859,5 +942,73 @@ describe('App 界面装配（jsdom 真实挂载）', () => {
       '导出模型（.glb）',
       '导入城市场景（.glb）',
     ]);
+  });
+
+  it('环境面板与环境层解耦：✕ 仅收面板、退出才关环境，视图栏按钮唤回面板', () => {
+    const container = mountApp();
+    const envToggle = container.querySelector('[data-action="toggle-environment"]');
+    click(envToggle);
+    expect(useEditorStore.getState().environmentEnabled).toBe(true);
+    expect(byPanel(container, 'environment')).not.toBeNull();
+
+    // ✕ 只收起面板，环境层继续生效
+    click(container.querySelector('[data-env-close]'));
+    expect(byPanel(container, 'environment')).toBeNull();
+    expect(useEditorStore.getState().environmentEnabled).toBe(true);
+
+    // 再点视图栏「环境」唤回面板，不会误关环境效果
+    click(envToggle);
+    expect(byPanel(container, 'environment')).not.toBeNull();
+    expect(useEditorStore.getState().environmentEnabled).toBe(true);
+
+    // 面板「退出」才真正关闭环境层
+    click(container.querySelector('[data-env-exit]'));
+    expect(byPanel(container, 'environment')).toBeNull();
+    expect(useEditorStore.getState().environmentEnabled).toBe(false);
+    expect(useUiStore.getState().collapsed.env).toBe(false);
+
+    // 视图栏重新开启环境时面板一定展示
+    click(envToggle);
+    expect(byPanel(container, 'environment')).not.toBeNull();
+    expect(useUiStore.getState().collapsed.env).toBe(false);
+  });
+
+  it('环境面板标题栏左键拖拽移动并记忆位置，双击复位', () => {
+    const container = mountApp();
+    click(container.querySelector('[data-action="toggle-environment"]'));
+    const head = container.querySelector('[data-env-drag-handle]');
+    const panel = byPanel(container, 'environment');
+    if (!(head instanceof HTMLElement) || !(panel instanceof HTMLElement)) {
+      throw new Error('环境面板标题栏未渲染');
+    }
+    const pointer = (type: string, target: EventTarget, x: number, y: number): void => {
+      const evt = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: x,
+        clientY: y,
+        button: 0,
+      });
+      Object.defineProperty(evt, 'pointerId', { value: 1 });
+      act(() => {
+        target.dispatchEvent(evt);
+      });
+    };
+    pointer('pointerdown', head, 100, 120);
+    pointer('pointermove', window, 240, 180);
+    pointer('pointerup', window, 240, 180);
+    expect(useUiStore.getState().envPanelPos).toEqual({ x: 140, y: 60 });
+    expect(panel.style.left).toBe('140px');
+    expect(panel.style.top).toBe('60px');
+    expect(panel.style.right).toBe('auto');
+    expect(localStorage.getItem('palacescene.envPanelPos')).toBe('{"x":140,"y":60}');
+
+    // 双击标题栏复位到默认右上角并清除记忆
+    act(() => {
+      head.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    expect(useUiStore.getState().envPanelPos).toBeNull();
+    expect(panel.style.left).toBe('');
+    expect(localStorage.getItem('palacescene.envPanelPos')).toBeNull();
   });
 });

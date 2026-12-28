@@ -1,6 +1,7 @@
 /**
  * E2E：内置真实树 GLB 载入 + 批量种森林（真实浏览器 + WebGL）
  *   打开 Nature 分类 → 7 个内置真实树模型登记完成 → 调整棵数 / 半径 / 种子
+ *   → 点「树」展开右侧下一级浮动菜单 → 调整棵数 / 半径 / 种子
  *   → 点「种一片森林」→ 提示成功且零 WebGL / 页面错误。
  */
 import { test, expect } from '@playwright/test';
@@ -16,7 +17,10 @@ test('Nature 面板：内置真实树载入并批量种一片森林', async ({ p
   await page.goto('/');
   await expect(page.locator('[data-save-state]')).toContainText('已保存');
   await page.locator('button[data-category="nature"]').click();
-  const panel = page.locator('[data-category-panel="nature"]');
+  const category = page.locator('[data-category-panel="nature"]');
+  await expect(category).toBeVisible();
+  await category.locator('[data-tool="tree"]').click();
+  const panel = page.locator('[data-panel="nature-tree"]');
   await expect(panel).toBeVisible();
   await expect(panel.locator('[data-forest-panel="true"]')).toBeVisible();
 
@@ -70,7 +74,8 @@ test('真实树森林与海洋 / 雪环境共存', async ({ page }) => {
   await page.waitForTimeout(2000);
 
   await page.locator('button[data-category="nature"]').click();
-  const panel = page.locator('[data-category-panel="nature"]');
+  await page.locator('[data-category-panel="nature"] [data-tool="tree"]').click();
+  const panel = page.locator('[data-panel="nature-tree"]');
   await expect(panel.getByTitle('使用「pine-classic.glb」')).toBeVisible({ timeout: 60_000 });
   await panel.getByLabel('森林棵数').fill('6');
   await panel.getByRole('button', { name: /种一片森林/ }).click();
@@ -84,4 +89,24 @@ test('真实树森林与海洋 / 雪环境共存', async ({ page }) => {
   await page.waitForTimeout(1500);
   await page.screenshot({ path: 'D:/tmp/ps-forest-env.png' });
   expect(errors).toEqual([]);
+});
+
+test('Nature 分类：草与花各自展开下一级浮动菜单', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('button[data-category="nature"]').click();
+  const category = page.locator('[data-category-panel="nature"]');
+  await expect(category).toBeVisible();
+
+  await category.locator('[data-tool="grass"]').click();
+  const grass = page.locator('[data-panel="nature-grass"]');
+  await expect(grass).toBeVisible();
+  await expect(grass).toContainText('导入草');
+  await expect(grass).toContainText('内置草丛');
+
+  await category.locator('[data-tool="flower"]').click();
+  const flower = page.locator('[data-panel="nature-flower"]');
+  await expect(flower).toBeVisible();
+  await expect(flower).toContainText('导入花');
+  await expect(flower).toContainText('内置花朵');
+  await expect(grass).toBeHidden();
 });

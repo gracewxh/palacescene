@@ -28,6 +28,7 @@ import LevelPanel from './ui/LevelPanel';
 import Inspector from './ui/Inspector';
 import ToolDock from './ui/ToolDock';
 import CategoryPanel from './ui/CategoryPanel';
+import NaturePanel from './ui/NaturePanel';
 import WallPanel from './ui/WallPanel';
 import TerrainPanel from './ui/TerrainPanel';
 import GroundPaintPanel from './ui/GroundPaintPanel';
@@ -73,8 +74,10 @@ function isTypingTarget(target: EventTarget | null): boolean {
  * 预览模式（mode === 'preview'）下 body 带 preview-mode class，不渲染任何编辑 UI，
  * 只保留画布与退出提示；ESC 回到编辑模式。
  * 漫游模式（mode === 'walk'）下显示准星 / 未锁定提示 / 门窗交互提示。
- * 环境开关（environmentEnabled）关闭时为默认编辑器；开启后右侧显示统一环境属性面板，
+ * 环境层开关（environmentEnabled）关闭时为默认编辑器；开启后显示可拖动的环境属性面板，
  * 面板内「海洋 / 雨 / 雪」三项可组合（雨与雪互斥，海洋可与雨 / 雪共存）。
+ * 面板显隐（collapsed.env）与环境层已解耦：「✕」仅收面板保留环境效果，
+ * 「退出」才关闭环境层；视图栏「环境」负责开启环境层及展开 / 收起面板。
  */
 export default function App(): JSX.Element {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -84,6 +87,7 @@ export default function App(): JSX.Element {
   const walkLocked = useUiStore((state) => state.walkLocked);
   const interactPrompt = useUiStore((state) => state.interactPrompt);
   const environmentEnabled = useEditorStore((state) => state.environmentEnabled);
+  const envCollapsed = useUiStore((state) => state.collapsed.env);
   const oceanEnabled = useEditorStore((state) => state.coastParams.oceanEnabled === true);
   useHistoryShortcuts(true);
 
@@ -233,8 +237,8 @@ export default function App(): JSX.Element {
         const ui = useUiStore.getState();
         if (ui.coastUnderwater !== under) ui.setCoastUnderwater(under);
       }
-      // 天气：推进粒子时间、相机跟随、湿滑材质与雪壳层同步
-      weather?.update(dt);
+      // 天气：仅在环境层启用时推进粒子时间、相机跟随、湿滑材质与雪壳层同步
+      if (weatherActive) weather?.update(dt);
     });
 
     /* ---------- 漫游键盘：E 开合准星指向的门窗；编辑模式 F 进入漫游 ---------- */
@@ -394,6 +398,10 @@ export default function App(): JSX.Element {
         });
         setSeaFloorY(state.environmentEnabled && seaOn ? state.coastSeaLevel : null);
         if (!state.environmentEnabled || !seaOn) useUiStore.getState().setCoastUnderwater(false);
+        // 环境层关闭（含切 2D / 分屏）后复位面板折叠态，确保下次开启环境时面板一定出现
+        if (!state.environmentEnabled && prev.environmentEnabled) {
+          useUiStore.getState().setCollapsed('env', false);
+        }
         if (state.mode === 'walk' && (state.environmentEnabled !== prev.environmentEnabled || seaOn !== prevSeaOn)) {
           state.setHint(state.environmentEnabled && seaOn ? WALK_COAST_HINT : WALK_HINT);
         }
@@ -401,7 +409,7 @@ export default function App(): JSX.Element {
 
       // 统一环境参数微调：先整体同步雨雪叠加状态（兼容切预设清空），再逐项写入宿主
       if (state.coastParams !== prev.coastParams) {
-        weather?.applyState(weatherStateFromParams(state.coastParams));
+        if (weatherActive) weather?.applyState(weatherStateFromParams(state.coastParams));
         for (const [id, value] of Object.entries(state.coastParams)) {
           if (prev.coastParams[id] !== value) manager.setEnvironmentParam?.(id, value);
         }
@@ -524,6 +532,7 @@ export default function App(): JSX.Element {
           <LevelPanel />
           <ToolDock />
           <CategoryPanel />
+          <NaturePanel />
           <WallPanel />
           <TerrainPanel />
           <GroundPaintPanel />
@@ -531,7 +540,7 @@ export default function App(): JSX.Element {
           <Inspector />
           <CityPanel />
           <HintBar />
-          {environmentEnabled && <EnvironmentPanel />}
+          {environmentEnabled && !envCollapsed && <EnvironmentPanel />}
         </>
       )}
       <Toast />

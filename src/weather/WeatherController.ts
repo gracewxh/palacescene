@@ -192,6 +192,8 @@ export class WeatherController {
     this.rain.mesh.removeFromParent();
     this.removeAllShells();
     this.restoreWetMaterials();
+    // 清空状态：否则渲染循环残留的 update() 会按旧 snowEnabled / rainEnabled 重新贴上雪壳与湿滑材质
+    this.state = null;
   }
 
   dispose(): void {

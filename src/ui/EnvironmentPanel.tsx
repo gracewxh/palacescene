@@ -7,9 +7,13 @@
  *
  * 关闭「环境」即恢复默认编辑器；开启后天空 / 体积云 / 太阳 / 电影后处理统一继承环境层，
  * 不单独设定第二套天气光照与后处理。
+ *
+ * 面板与解耦后的环境层独立控制：标题栏左键拖动可移动位置（双击复位，位置记忆到 localStorage）；
+ * 标题栏「✕」仅收起面板、保留环境效果；「退出」才关闭环境层恢复默认编辑器。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import styles from './EnvironmentPanel.module.css';
+import usePanelDrag from './usePanelDrag';
 import OceanParamsPanel from './OceanParamsPanel';
 import {
   DEFAULT_ENV_PARAMS,
@@ -36,7 +40,7 @@ import { SceneManager } from '../scene/SceneManager';
 import { COAST_SEA_LEVEL_MAX, COAST_SEA_LEVEL_MIN } from '../scene/coastGround';
 import { moveCameraToShore } from '../scene/shoreView';
 import { useEditorStore } from '../store/useEditorStore';
-import { useUiStore } from './uiStore';
+import { useUiStore, type PanelPosition } from './uiStore';
 
 const DECEMBER_DAYS = Array.from({ length: SOLAR_DAY_MAX - SOLAR_DAY_MIN + 1 }, (_, i) => i + 1);
 
@@ -49,6 +53,19 @@ export default function EnvironmentPanel(): JSX.Element | null {
   const setCoastParam = useEditorStore((state) => state.setCoastParam);
   const underwater = useUiStore((state) => state.coastUnderwater);
   const showToast = useUiStore((state) => state.showToast);
+  const setCollapsed = useUiStore((state) => state.setCollapsed);
+  const exitEnvironment = useUiStore((state) => state.exitEnvironment);
+  const envPanelPos = useUiStore((state) => state.envPanelPos);
+  const setEnvPanelPos = useUiStore((state) => state.setEnvPanelPos);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const handleCommitPos = useCallback((pos: PanelPosition) => setEnvPanelPos(pos), [setEnvPanelPos]);
+  const handleResetPos = useCallback(() => setEnvPanelPos(null), [setEnvPanelPos]);
+  const { dragPos, dragging, handlePointerDown, handleDoubleClick } = usePanelDrag({
+    panelRef,
+    position: envPanelPos,
+    onCommit: handleCommitPos,
+    onReset: handleResetPos,
+  });
   const [solarPlaying, setSolarPlaying] = useState(false);
   const [solarSpeed, setSolarSpeed] = useState(1);
   const [solarDay, setSolarDay] = useState(DEFAULT_SOLAR_DAY);
@@ -117,15 +134,41 @@ export default function EnvironmentPanel(): JSX.Element | null {
     setCoastParam(id, value);
   };
 
+  /** 仅收起面板，环境效果与全部参数保留；视图栏「环境」可原地唤回 */
+  const handleClosePanel = (): void => {
+    setCollapsed('env', true);
+    showToast('已收起环境面板，环境效果保留（点视图栏「环境」唤回）');
+  };
+
+  /** 真正退出环境层，恢复默认编辑器 */
+  const handleExitEnvironment = (): void => {
+    exitEnvironment();
+    showToast('环境已关闭：已恢复默认编辑器天空与材质');
+  };
+
   const resetWeatherParams = (): void => {
     for (const spec of ENV_PARAMS) {
       if (spec.origin === 'weather') setCoastParam(spec.id, spec.defaultValue);
     }
   };
 
+  const activePos = dragPos ?? envPanelPos;
+
   return (
-    <div className={styles.panel} data-panel="environment" aria-label="环境属性面板">
-      <div className={styles.head}>
+    <div
+      ref={panelRef}
+      className={`${styles.panel} ${dragging ? styles.dragging : ''}`}
+      data-panel="environment"
+      aria-label="环境属性面板"
+      style={activePos ? { left: activePos.x, top: activePos.y, right: 'auto' } : undefined}
+    >
+      <div
+        className={`${styles.head} ${dragging ? styles.headDragging : ''}`}
+        data-env-drag-handle
+        title="按住左键拖动面板位置 · 双击复位到右上角"
+        onPointerDown={handlePointerDown}
+        onDoubleClick={handleDoubleClick}
+      >
         <span className={styles.title}>环境属性</span>
         {underwater && oceanEnabled && (
           <span className={styles.underwater} data-env-underwater>
@@ -134,6 +177,25 @@ export default function EnvironmentPanel(): JSX.Element | null {
         )}
         <button type="button" className={styles.mini} title="恢复雨雪默认参数" onClick={resetWeatherParams}>
           重置雨雪
+        </button>
+        <button
+          type="button"
+          className={styles.mini}
+          data-env-exit
+          title="退出环境：关闭环境效果并恢复默认编辑器"
+          onClick={handleExitEnvironment}
+        >
+          退出
+        </button>
+        <button
+          type="button"
+          className={styles.close}
+          data-env-close
+          aria-label="收起环境面板"
+          title="仅收起面板，环境效果保留；点视图栏「环境」可唤回"
+          onClick={handleClosePanel}
+        >
+          ✕
         </button>
       </div>
 
@@ -314,6 +376,7 @@ export default function EnvironmentPanel(): JSX.Element | null {
       <div className={styles.note}>
         雨与雪互斥，海洋可与雨 / 雪共存；未开启海洋时仅启用环境层（天空 / 体积云 / 太阳 / 后期），
         标注「仅海岸」的分组不生效。时间滑块按北纬 45° · 12 月真实太阳轨迹驱动太阳，也可直接微调下方高度 / 方位。
+        拖动标题栏可移动面板（双击复位）；「✕」仅收起面板并保留环境效果，「退出」恢复默认编辑器。
       </div>
     </div>
   );

@@ -1,12 +1,23 @@
 .subPanel {
   top: 62px;
-  left: 250px;
+  left: 332px;
   width: 186px;
   padding: 8px;
 }
 
 .wide {
   width: 196px;
+}
+
+/* 树 / 花 / 草子面板：略宽以容纳森林控件，沿用 Graphite 紫色强调 */
+.natureWide {
+  --accent: #8b5cf6;
+  width: 226px;
+}
+
+.natureForest {
+  margin-top: 10px;
+  padding: 8px;
 }
 
 .modeList {

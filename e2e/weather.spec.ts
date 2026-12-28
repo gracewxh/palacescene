@@ -91,8 +91,8 @@ test('环境面板：雨雪互斥、海洋与雨雪共存、统一参数与恢�
   await expect(density).toHaveValue('0.8');
   await page.waitForTimeout(1200);
 
-  /* ---------- 8. 关闭环境：面板消失，恢复默认编辑器 ---------- */
-  await page.locator('[data-action="toggle-environment"]').click();
+  /* ---------- 8. 关闭环境：点面板「退出」，面板消失，恢复默认编辑器 ---------- */
+  await panel.locator('[data-env-exit]').click();
   await expect(panel).toHaveCount(0);
   await page.waitForTimeout(600);
 
@@ -147,9 +147,11 @@ test('厚云与雪共存：雪花在云合成后绘制，不被体积云覆盖',
   // 若雪花被云覆盖，开雪前后亮白像素几乎不会变化
   expect(withSnow).toBeGreaterThan(withoutSnow + 500);
 
-  // 关闭环境时应解除深度纹理绑定，不能采样已释放的 hdrRT 深度
-  await page.locator('[data-action="toggle-environment"]').click();
+  // 关闭环境时应解除深度纹理绑定、完整卸载雨雪粒子与雪壳，不能采样已释放的 hdrRT 深度
+  await panel.locator('[data-env-exit]').click();
   await expect(panel).toHaveCount(0);
   await page.waitForTimeout(600);
+  const afterExit = await countBright(await page.screenshot());
+  expect(afterExit).toBeLessThan(withSnow - 500);
   expect(errors).toEqual([]);
 });

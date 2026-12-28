@@ -17,6 +17,11 @@
   font-size: 11px;
 }
 
+.dragging {
+  z-index: 32;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55);
+}
+
 .head {
   display: flex;
   align-items: center;
@@ -24,10 +29,20 @@
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.headDragging {
+  cursor: grabbing;
 }
 
 .title {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 11px;
   letter-spacing: 0.04em;
   color: var(--muted);
@@ -59,6 +74,26 @@
 .mini:hover {
   border-color: #4a4a4a;
   color: #fff;
+}
+
+.close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid #3a3a3a;
+  background: #262626;
+  color: #bbb;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.close:hover {
+  border-color: #7f4545;
+  background: #332323;
+  color: #ffb0b0;
 }
 
 .modes {

@@ -99,8 +99,8 @@ test('环境·海洋：开启 → 预设 / 海平面 → 站在海边走进海�
   await expect(panel.locator('[data-env="ocean"]')).toHaveAttribute('aria-pressed', 'true');
   await page.waitForTimeout(600);
 
-  /* ---------- 6. 关闭环境：面板消失，编辑器恢复 ---------- */
-  await page.locator('[data-action="toggle-environment"]').click();
+  /* ---------- 6. 关闭环境：点面板「退出」，面板消失，编辑器恢复 ---------- */
+  await panel.locator('[data-env-exit]').click();
   await expect(panel).toHaveCount(0);
   await expect(page.locator('[data-env-underwater]')).toHaveCount(0);
   await expect(canvas).toBeVisible();
@@ -153,7 +153,7 @@ test('环境：53 项海洋参数 + 51 项雨雪参数统一可调', async ({ pa
   await page.locator('[data-env-preset]').selectOption('Tropical Noon');
   await expect(params.locator('[data-ocean-param="uAmplitude"] input[type="range"]')).toHaveValue('0.7');
 
-  await page.locator('[data-action="toggle-environment"]').click();
+  await page.locator('[data-env-exit]').click();
   await expect(page.locator('[data-panel="environment"]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -208,7 +208,7 @@ test('环境·夜间：太阳高度下探到 -90° 自动进入夜景，与雨�
   // 恢复白天并关闭环境
   await setSun('22');
   await page.waitForTimeout(500);
-  await page.locator('[data-action="toggle-environment"]').click();
+  await panel.locator('[data-env-exit]').click();
   await expect(panel).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -304,7 +304,7 @@ test('环境·北纬45°12月太阳轨迹：07:43 东南升 → 12:00 南中 21.
   expect(advanced).toBeGreaterThan(0.5);
   expect(advanced).toBeLessThan(24);
 
-  await page.locator('[data-action="toggle-environment"]').click();
+  await panel.locator('[data-env-exit]').click();
   await expect(panel).toHaveCount(0);
   expect(errors).toEqual([]);
 });

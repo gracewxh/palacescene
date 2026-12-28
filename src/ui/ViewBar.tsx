@@ -1,6 +1,8 @@
 /**
  * 视图栏：3D / 2D / 分屏、楼层显示模式（幽灵 / 剖面 / 当前层）、材质开关、
- * 以及单一「环境」入口（关 = 默认编辑器，开 = 右侧环境属性面板）。
+ * 以及单一「环境」入口（环境层开关 + 环境属性面板显隐，二者已解耦）：
+ * 未开环境时点击启用环境层并展开面板；已开时点击仅切换面板显隐，不关闭环境效果。
+ * 真正退出环境恢复默认编辑器由面板头「退出」按钮承担。
  */
 import type { LevelDisplayMode, ViewMode } from '../types';
 import styles from './ViewBar.module.css';
@@ -30,6 +32,7 @@ export default function ViewBar(): JSX.Element {
   const setMaterialsEnabled = useUiStore((state) => state.setMaterialsEnabled);
   const environmentEnabled = useEditorStore((state) => state.environmentEnabled);
   const setEnvironmentEnabled = useEditorStore((state) => state.setEnvironmentEnabled);
+  const envCollapsed = useUiStore((state) => state.collapsed.env);
   const showToast = useUiStore((state) => state.showToast);
 
   const handleView = (id: ViewMode): void => {
@@ -49,15 +52,21 @@ export default function ViewBar(): JSX.Element {
     showToast(next ? '材质已开启（贴图与反射）' : '已切换为素模（关闭贴图与反射）');
   };
 
-  /** 环境总开关：关闭时完全恢复默认编辑器；开启时进入右侧环境属性面板 */
+  /**
+   * 环境入口：未开环境层时启用并展开属性面板；已开时仅切换面板显隐，保留环境效果。
+   * 想彻底退出环境请点面板标题栏「退出」（避免收面板时误关天气 / 海洋）。
+   */
   const handleToggleEnvironment = (): void => {
-    const next = !environmentEnabled;
-    setEnvironmentEnabled(next);
-    showToast(
-      next
-        ? '环境已开启：右侧面板可组合海洋 / 雨 / 雪（雨雪互斥，海洋可共存）'
-        : '环境已关闭：已恢复默认编辑器天空与材质',
-    );
+    const ui = useUiStore.getState();
+    if (!environmentEnabled) {
+      setEnvironmentEnabled(true);
+      ui.setCollapsed('env', false);
+      showToast('环境已开启：可拖动标题栏移动面板，「✕」仅收起面板并保留环境效果');
+      return;
+    }
+    const nextCollapsed = !ui.collapsed.env;
+    ui.setCollapsed('env', nextCollapsed);
+    showToast(nextCollapsed ? '已收起环境面板，环境效果保留（点此唤回）' : '环境属性面板已展开');
   };
 
   return (
@@ -110,8 +119,10 @@ export default function ViewBar(): JSX.Element {
         aria-pressed={environmentEnabled}
         title={
           environmentEnabled
-            ? '当前：环境已开启（右侧属性面板可切换海洋 / 雨 / 雪）· 点击关闭恢复默认编辑器'
-            : '环境：开启后接管天空 / 体积云 / 太阳 / 电影后处理，并在右侧提供海洋 / 雨 / 雪参数'
+            ? envCollapsed
+              ? '当前：环境效果生效中，面板已收起 · 点击展开环境属性面板（不关闭环境）'
+              : '当前：环境效果生效中，面板已展开 · 点击收起面板（不关闭环境；面板「退出」才恢复默认编辑器）'
+            : '环境：开启后接管天空 / 体积云 / 太阳 / 电影后处理，并展开可拖动的环境属性面板'
         }
         onClick={handleToggleEnvironment}
       >

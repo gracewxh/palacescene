@@ -269,6 +269,54 @@ test('顶部面板不与导航栏叠压：层高、地形子菜单、属性面�
   }
 });
 
+test('切换分类时旧工具浮动子菜单消失：Build→地形→Nature', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('[data-save-state]')).toContainText('已保存');
+
+  await page.locator('button[data-category="build"]').click();
+  await page.locator('[data-category-panel="build"] [data-tool="terrain"]').click();
+  await expect(page.locator('[data-panel="terrain"]')).toBeVisible();
+
+  await page.locator('button[data-category="nature"]').click();
+  await expect(page.locator('[data-category-panel="nature"]')).toBeVisible();
+  await expect(page.locator('[data-panel="terrain"]')).toBeHidden();
+
+  await page.locator('[data-category-panel="nature"] [data-tool="tree"]').click();
+  await expect(page.locator('[data-panel="nature-tree"]')).toBeVisible();
+
+  await page.locator('button[data-category="build"]').click();
+  await expect(page.locator('[data-panel="nature-tree"]')).toBeHidden();
+});
+
+test('Build 浮动菜单：分段控件切换现代建筑 / 古代建筑', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('[data-save-state]')).toContainText('已保存');
+
+  await page.locator('button[data-category="build"]').click();
+  const buildPanel = page.locator('[data-category-panel="build"]');
+  const segmented = buildPanel.locator('[aria-label="建筑体系"]');
+  await expect(segmented).toBeVisible();
+  await expect(segmented).toHaveAttribute('data-build-style', 'modern');
+  await expect(segmented.locator('[data-build-style-option="modern"]')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(buildPanel.locator('[data-tool="wall"]')).toBeVisible();
+  await expect(buildPanel.locator('[data-tool="building"]')).toBeHidden();
+
+  await segmented.locator('[data-build-style-option="ancient"]').click();
+  await expect(segmented).toHaveAttribute('data-build-style', 'ancient');
+  await expect(buildPanel.locator('[data-tool="building"]')).toBeVisible();
+  await expect(buildPanel.locator('[data-tool="building_decor"]')).toBeVisible();
+  await expect(buildPanel.locator('[data-tool="building_step"]')).toBeVisible();
+  await expect(buildPanel.locator('[data-tool="terrain"]')).toBeVisible();
+  await expect(buildPanel.locator('[data-tool="wall"]')).toBeHidden();
+
+  await segmented.locator('[data-build-style-option="modern"]').click();
+  await expect(buildPanel.locator('[data-tool="wall"]')).toBeVisible();
+  await expect(buildPanel.locator('[data-tool="building"]')).toBeHidden();
+});
+
 test('分屏右侧 2D：中键拖动平移、滚轮缩放，左侧 3D 仍由轨道相机控制', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));

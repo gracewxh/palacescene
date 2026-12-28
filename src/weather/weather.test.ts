@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { DepthTexture, MeshStandardMaterial, PerspectiveCamera, Vector2, Vector3 } from 'three';
+import {
+  BoxGeometry,
+  DepthTexture,
+  Mesh,
+  MeshStandardMaterial,
+  PerspectiveCamera,
+  Scene,
+  Vector2,
+  Vector3,
+} from 'three';
 import {
   DEFAULT_WEATHER_STATE,
   WEATHER_PARAM_GROUPS,
@@ -21,6 +30,7 @@ import { injectSnowShellShader, SNOW_SHELL_CACHE_KEY } from './snowAccum';
 import { createSnowAccumUniforms } from './snowAccum';
 import { createSnow } from './snow';
 import { createRain } from './rain';
+import { WeatherController } from './WeatherController';
 import { useEditorStore } from '../store/useEditorStore';
 
 function makeShader() {
@@ -293,5 +303,56 @@ describe('粒子模块与视图互斥', () => {
     useEditorStore.getState().setEnvironmentEnabled(true);
     expect(useEditorStore.getState().viewMode).toBe('3d');
     useEditorStore.getState().setEnvironmentEnabled(false);
+  });
+});
+
+describe('天气卸载与退出环境', () => {
+  it('detach 清空天气状态，后续 update 不会把雪壳或湿滑材质重新贴回场景', () => {
+    const scene = new Scene();
+    const camera = new PerspectiveCamera();
+    const geometry = new BoxGeometry(1, 1, 1);
+    const mat = new MeshStandardMaterial();
+    const originalKey = mat.customProgramCacheKey();
+    scene.add(new Mesh(geometry, mat));
+
+    const controller = new WeatherController(scene, camera);
+    const weatherObjects = (): number =>
+      scene.children.filter(
+        (obj) => obj.name.startsWith('weather.') || obj.userData['weatherShell'] === true,
+      ).length;
+    const snowShells = (): MeshStandardMaterial[] =>
+      scene.children
+        .filter((obj) => obj.name === 'weather.snowShell')
+        .map((obj) => (obj as Mesh).material as MeshStandardMaterial);
+
+    // 开雪：粒子 + 雪壳挂入场景，雪壳材质带积雪着色器
+    controller.attach();
+    controller.applyState({ ...DEFAULT_WEATHER_STATE, snowEnabled: true, snowCoverage: 0.8 });
+    controller.update(0.016);
+    expect(weatherObjects()).toBeGreaterThan(2);
+    expect(snowShells().length).toBeGreaterThan(0);
+    expect(snowShells()[0].customProgramCacheKey()).toContain(SNOW_SHELL_CACHE_KEY);
+
+    // 退出环境：detach 后即使渲染循环残留 update，也不会复活雪壳与湿滑材质
+    controller.detach();
+    expect(weatherObjects()).toBe(0);
+    for (let i = 0; i < 5; i += 1) controller.update(0.016);
+    expect(weatherObjects()).toBe(0);
+    expect(mat.customProgramCacheKey()).toBe(originalKey);
+    expect(controller.getWeatherState()).toEqual(DEFAULT_WEATHER_STATE);
+
+    // 重新开启雨：湿滑注入；再次 detach 后同样彻底恢复
+    controller.attach();
+    controller.applyState({ ...DEFAULT_WEATHER_STATE, rainEnabled: true, wetness: 0.9 });
+    controller.update(0.016);
+    expect(mat.customProgramCacheKey()).toContain(WET_CACHE_KEY);
+    controller.detach();
+    controller.update(0.016);
+    expect(mat.customProgramCacheKey()).toBe(originalKey);
+    expect(weatherObjects()).toBe(0);
+
+    controller.dispose();
+    geometry.dispose();
+    mat.dispose();
   });
 });

@@ -135,6 +135,10 @@ export type TerrainMode = (typeof TERRAIN_MODES)[number];
 export const EDITOR_CATEGORIES = ['build', 'items', 'nature', 'paint'] as const;
 export type EditorCategory = (typeof EDITOR_CATEGORIES)[number];
 
+/** Build 分类下的建筑体系切换（分段控件：现代建筑 / 古代建筑） */
+export const BUILD_STYLES = ['modern', 'ancient'] as const;
+export type BuildStyle = (typeof BUILD_STYLES)[number];
+
 /** 花草种类 */
 export const FLORA_TYPES = ['grass', 'flower'] as const;
 export type FloraType = (typeof FLORA_TYPES)[number];

@@ -79,12 +79,7 @@ export default function ToolDock(): JSX.Element {
 
   const handleCategory = (category: EditorCategory): void => {
     const ui = useUiStore.getState();
-    if (ui.activeCategory === category) {
-      ui.setActiveCategory(null);
-      return;
-    }
-    ui.setActiveCategory(category);
-    if (category === 'paint') useEditorStore.getState().setTool('paint');
+    ui.setActiveCategory(ui.activeCategory === category ? null : category);
   };
 
   return (

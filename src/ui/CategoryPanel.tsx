@@ -2,24 +2,23 @@
  * 分类浮层：Build / Items / Nature / Paint 四类内容。
  * - Build：10 个建造 / 地形工具；
  * - Items：家具放置 + 导入本地 .glb 模型 + 已导入模型列表；
- * - Nature：树 / 花 / 草 + 各自导入 .glb + 当前模型名；
+ * - Nature：树 / 花 / 草工具入口（选项在右侧下一级浮动菜单 NaturePanel 中）；
  * - Paint：颜色色块 / 材质预设 / 取色器 / 本地图片贴图 / 已导入贴图列表 / 当前笔刷。
  */
 import { useRef, useState, type ChangeEvent } from 'react';
 import styles from './CategoryPanel.module.css';
 import {
-  BUILD_TOOL_ITEMS,
+  BUILD_STYLE_OPTIONS,
+  BUILD_STYLE_TOOLS,
   NATURE_TOOL_ITEMS,
   PAINT_COLOR_SWATCHES,
   numberToHex,
   type CategoryToolItem,
 } from './labels';
-import { TREE_WIND_MAX, TREE_WIND_MIN, useEditorStore } from '../store/useEditorStore';
+import { useEditorStore } from '../store/useEditorStore';
 import { useSceneStore } from '../scene/sceneStore';
-import { useUiStore, type ModelLibKind } from './uiStore';
-import { BUILTIN_TREE_LABELS, BUILTIN_TREE_MODELS } from '../serializer/defaults';
-import { pushHistory } from '../history/historyStore';
-import { loadGlbObject } from '../scene/glbIO';
+import { useUiStore } from './uiStore';
+import { importGlbModel } from './modelImport';
 import { readImageDataUrl } from './files';
 import {
   PAINT_CUSTOM_PREFIX,
@@ -32,24 +31,12 @@ import {
 } from '../tools/paintSpecs';
 import type { ToolName } from '../types';
 
-/** 导入模型的目标种类（item 家具 / 树 / 草 / 花） */
-type ImportKind = 'item' | 'tree' | 'grass' | 'flower';
-
-const NATURE_KINDS: ReadonlyArray<{ kind: 'tree' | 'grass' | 'flower'; label: string }> = [
-  { kind: 'tree', label: '树' },
-  { kind: 'grass', label: '草' },
-  { kind: 'flower', label: '花' },
-];
-
-const NATURE_DEFAULT_NAMES: Record<'tree' | 'grass' | 'flower', string> = {
-  tree: '默认小树',
-  grass: '内置草丛',
-  flower: '内置花朵',
-};
-
-function toolNameOf(kind: ImportKind): ToolName {
-  return kind === 'item' ? 'item' : kind;
-}
+const CATEGORY_TITLES = {
+  build: 'Build',
+  items: 'Items',
+  nature: 'Nature',
+  paint: 'Paint',
+} as const;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -66,20 +53,18 @@ function nextTextureSeq(ids: readonly string[]): number {
 
 export default function CategoryPanel(): JSX.Element | null {
   const activeCategory = useUiStore((state) => state.activeCategory);
+  const setActiveCategory = useUiStore((state) => state.setActiveCategory);
+  const buildStyle = useUiStore((state) => state.buildStyle);
+  const setBuildStyle = useUiStore((state) => state.setBuildStyle);
   const showToast = useUiStore((state) => state.showToast);
   const importedModels = useUiStore((state) => state.importedModels);
   const tool = useEditorStore((state) => state.tool);
   const options = useEditorStore((state) => state.toolOptions);
-  const treeWindStrength = useEditorStore((state) => state.treeWindStrength);
   const customTextures = useSceneStore((state) => state.meta.customTextures);
 
   const modelInputRef = useRef<HTMLInputElement>(null);
-  const importKindRef = useRef<ImportKind>('item');
   const paintInputRef = useRef<HTMLInputElement>(null);
-  const [forestSpecies, setForestSpecies] = useState<string>('mixed');
-  const [forestCount, setForestCount] = useState(28);
-  const [forestRadius, setForestRadius] = useState(42);
-  const [forestSeed, setForestSeed] = useState(1);
+  const [toolQuery, setToolQuery] = useState('');
 
   if (activeCategory === null) return null;
 
@@ -87,65 +72,21 @@ export default function CategoryPanel(): JSX.Element | null {
     useEditorStore.getState().setTool(id);
   };
 
-  const handleModelImportClick = (kind: ImportKind): void => {
-    importKindRef.current = kind;
-    modelInputRef.current?.click();
-  };
-
-  /** 把模型文件名写入对应种类的当前笔刷（natureModels 三个字段必填，按种类合并） */
-  const applyModelName = (kind: ImportKind, fileName: string): void => {
-    const ed = useEditorStore.getState();
-    if (kind === 'item') {
-      ed.setToolOptions({ itemModel: fileName });
-      return;
-    }
-    const base = ed.toolOptions.natureModels;
-    if (kind === 'tree') ed.setToolOptions({ natureModels: { ...base, tree: fileName } });
-    else if (kind === 'grass') ed.setToolOptions({ natureModels: { ...base, grass: fileName } });
-    else ed.setToolOptions({ natureModels: { ...base, flower: fileName } });
-  };
-
   const handleModelFile = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    const kind = importKindRef.current;
     try {
-      const object = await loadGlbObject(file);
-      const scene = useSceneStore.getState();
-      scene.registerModel(file.name, object);
-      useUiStore.getState().addImportedModel(kind as ModelLibKind, file.name);
-      applyModelName(kind, file.name);
-      useEditorStore.getState().setTool(toolNameOf(kind));
+      await importGlbModel(file, 'item');
       showToast(`已导入模型「${file.name}」`);
     } catch (error) {
       showToast(`模型导入失败：${errorMessage(error)}`);
     }
   };
 
-  const handlePickModel = (kind: ImportKind, fileName: string): void => {
-    applyModelName(kind, fileName);
-    useEditorStore.getState().setTool(toolNameOf(kind));
-  };
-
-  /** 按当前参数批量种一片真实树森林（自动避让古建与指南针，单步撤销） */
-  const handlePlantForest = (): void => {
-    const models =
-      forestSpecies === 'mixed'
-        ? [...BUILTIN_TREE_MODELS]
-        : [forestSpecies];
-    const planted = useSceneStore.getState().plantForest({
-      models,
-      count: forestCount,
-      radius: forestRadius,
-      seed: forestSeed,
-    });
-    if (planted.length === 0) {
-      showToast('未找到可种植位置，试试增大范围或减小棵数');
-      return;
-    }
-    pushHistory('种一片森林');
-    showToast(`已种下 ${planted.length} 棵真实树`, 4000);
+  const handlePickModel = (fileName: string): void => {
+    useEditorStore.getState().setToolOptions({ itemModel: fileName });
+    useEditorStore.getState().setTool('item');
   };
 
   const handlePaintImage = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
@@ -211,40 +152,45 @@ export default function CategoryPanel(): JSX.Element | null {
   const colorValue = numberToHex(parseColorSpec(options.paintSpec) ?? 0xdedbd3) ?? '#dedbd3';
   const isColorSpec = (hex: string): boolean => options.paintSpec === formatColorSpec(hex);
 
-  const renderToolList = (items: readonly CategoryToolItem[]): JSX.Element => (
-    <div className={styles.modeList}>
-      {items.map((item) => (
-        <button
-          key={item.tool}
-          type="button"
-          className={toolItemClass(item.tool, styles.toolItem)}
-          data-tool={item.tool}
-          title={item.title}
-          aria-pressed={tool === item.tool}
-          onClick={() => pickTool(item.tool)}
-        >
-          {item.label} <small>{item.en}</small>
-        </button>
-      ))}
-    </div>
-  );
+  const renderToolList = (items: readonly CategoryToolItem[]): JSX.Element => {
+    const query = toolQuery.trim().toLowerCase();
+    const matched = query
+      ? items.filter((item) =>
+          `${item.label} ${item.en} ${item.title}`.toLowerCase().includes(query),
+        )
+      : items;
+    if (matched.length === 0) return <div className={styles.emptyHint}>没有匹配的工具</div>;
+    return (
+      <div className={styles.modeList}>
+        {matched.map((item) => (
+          <button
+            key={item.tool}
+            type="button"
+            className={toolItemClass(item.tool, styles.toolItem)}
+            data-tool={item.tool}
+            title={item.title}
+            aria-pressed={tool === item.tool}
+            onClick={() => pickTool(item.tool)}
+          >
+            {item.label} <small>{item.en}</small>
+          </button>
+        ))}
+      </div>
+    );
+  };
 
-  const renderModelChips = (kind: ImportKind): JSX.Element | null => {
-    const list = importedModels[kind as ModelLibKind];
+  const renderModelChips = (): JSX.Element | null => {
+    const list = importedModels.item;
     if (list.length === 0) return null;
-    const current =
-      kind === 'item'
-        ? options.itemModel
-        : options.natureModels[kind as 'tree' | 'grass' | 'flower'];
     return (
       <div className={styles.chipList} aria-label="已导入模型">
         {list.map((name) => (
           <button
             key={name}
             type="button"
-            className={`${styles.chip} ${current === name ? styles.chipActive : ''}`}
+            className={`${styles.chip} ${options.itemModel === name ? styles.chipActive : ''}`}
             title={`使用「${name}」`}
-            onClick={() => handlePickModel(kind, name)}
+            onClick={() => handlePickModel(name)}
           >
             {name}
           </button>
@@ -259,16 +205,70 @@ export default function CategoryPanel(): JSX.Element | null {
       data-category-panel={activeCategory}
       aria-label="分类面板"
     >
+      <div className={styles.panelHeader}>
+        <span className={styles.panelTitle}>{CATEGORY_TITLES[activeCategory]}</span>
+        <button
+          type="button"
+          className={styles.closeBtn}
+          aria-label="关闭分类面板"
+          title="关闭分类面板"
+          onClick={() => setActiveCategory(null)}
+        >
+          ✕
+        </button>
+      </div>
+      <div className={styles.searchWrap}>
+        <input
+          type="search"
+          className={styles.searchInput}
+          aria-label="搜索工具"
+          placeholder="搜索工具…"
+          value={toolQuery}
+          onChange={(event) => setToolQuery(event.target.value)}
+        />
+      </div>
+      <div className={styles.panelBody}>
       {activeCategory === 'build' && (
         <div data-cat="build">
-          <div className={styles.miniTitle}>Build</div>
-          {renderToolList(BUILD_TOOL_ITEMS)}
+          <div className={styles.segmented} role="group" aria-label="建筑体系" data-build-style={buildStyle}>
+            {BUILD_STYLE_OPTIONS.map((option) => {
+              const selected = buildStyle === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  className={`${styles.segmentBtn} ${selected ? styles.segmentBtnActive : ''}`}
+                  data-build-style-option={option.value}
+                  title={option.title}
+                  aria-pressed={selected}
+                  onClick={() => setBuildStyle(option.value)}
+                >
+                  {option.value === 'modern' ? (
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
+                      <path d="M2.5 14V3.5h7V14M9.5 7h4v7M2 14h12" />
+                      <path d="M4.5 5.5h1M4.5 8h1M4.5 10.5h1M7 5.5h1M7 8h1M7 10.5h1M11 9h1M11 11h1" />
+                    </svg>
+                  ) : (
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
+                      <path d="M1.5 7.5L8 3l6.5 4.5M3 7.5v6.5h10V7.5M1 7.5h14" />
+                      <path d="M6.5 14V9.5h3V14" />
+                    </svg>
+                  )}
+                  <span>{option.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className={styles.miniTitle}>
+            {buildStyle === 'modern' ? '现代建造工具' : '古代建造工具'}
+          </div>
+          {renderToolList(BUILD_STYLE_TOOLS[buildStyle])}
         </div>
       )}
 
       {activeCategory === 'items' && (
         <div data-cat="items">
-          <div className={styles.miniTitle}>Items</div>
+          <div className={styles.miniTitle}>家具工具</div>
           {renderToolList([
             { tool: 'item', label: '放置家具', en: 'Place', title: '选中后点地面放置家具' },
           ])}
@@ -277,11 +277,11 @@ export default function CategoryPanel(): JSX.Element | null {
               type="button"
               className={styles.uploadBtn}
               title="导入本地 .glb 家具模型"
-              onClick={() => handleModelImportClick('item')}
+              onClick={() => modelInputRef.current?.click()}
             >
               ⬆ 导入家具 <small>.glb</small>
             </button>
-            {renderModelChips('item')}
+            {renderModelChips()}
             <div className={styles.itemTip}>
               选中后点地面放置 · <b>R</b> 旋转 · Del 删除
             </div>
@@ -294,106 +294,9 @@ export default function CategoryPanel(): JSX.Element | null {
 
       {activeCategory === 'nature' && (
         <div data-cat="nature">
-          <div className={styles.miniTitle}>Nature</div>
+          <div className={styles.miniTitle}>自然工具</div>
           {renderToolList(NATURE_TOOL_ITEMS)}
-          <div className={styles.sourceBlock}>
-            {NATURE_KINDS.map(({ kind, label }) => {
-              const currentName = options.natureModels[kind] || NATURE_DEFAULT_NAMES[kind];
-              return (
-                <div key={kind}>
-                  <div
-                    className={`${styles.natureRow} ${tool === kind ? styles.natureRowActive : ''}`}
-                    data-nature-row={kind}
-                  >
-                    <button
-                      type="button"
-                      className={styles.uploadBtn}
-                      title={`为「${label}」导入本地 .glb 模型`}
-                      onClick={() => handleModelImportClick(kind)}
-                    >
-                      {label} <small>.glb</small>
-                    </button>
-                    <div className={styles.modelName} title="当前使用的模型">
-                      {currentName}
-                    </div>
-                  </div>
-                  {renderModelChips(kind)}
-                </div>
-              );
-            })}
-          </div>
-          <div className={styles.forestBlock} data-forest-panel="true">
-            <div className={styles.miniTitle}>真实树森林</div>
-            <div className={styles.forestRow}>
-              <span>树种</span>
-              <select
-                aria-label="森林树种"
-                value={forestSpecies}
-                onChange={(e) => setForestSpecies(e.target.value)}
-              >
-                <option value="mixed">混合（{BUILTIN_TREE_MODELS.length} 种真实树）</option>
-                {BUILTIN_TREE_MODELS.map((name) => (
-                  <option key={name} value={name}>
-                    {BUILTIN_TREE_LABELS[name]}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className={styles.forestRow}>
-              <span>棵数</span>
-              <input
-                type="number"
-                aria-label="森林棵数"
-                min={1}
-                max={300}
-                value={forestCount}
-                onChange={(e) => setForestCount(Number(e.target.value))}
-              />
-              <span>半径 m</span>
-              <input
-                type="number"
-                aria-label="森林半径"
-                min={5}
-                max={160}
-                value={forestRadius}
-                onChange={(e) => setForestRadius(Number(e.target.value))}
-              />
-            </div>
-            <div className={styles.forestRow}>
-              <span>种子</span>
-              <input
-                type="number"
-                aria-label="森林随机种子"
-                min={1}
-                value={forestSeed}
-                onChange={(e) => setForestSeed(Number(e.target.value))}
-              />
-            </div>
-            <div className={styles.forestRow}>
-              <span>风强</span>
-              <input
-                type="range"
-                data-tree-wind
-                aria-label="树叶风强"
-                min={TREE_WIND_MIN}
-                max={TREE_WIND_MAX}
-                step={0.05}
-                value={treeWindStrength}
-                onChange={(e) => useEditorStore.getState().setTreeWindStrength(Number(e.target.value))}
-              />
-              <b className={styles.forestWindValue}>{treeWindStrength.toFixed(2)}</b>
-            </div>
-            <button
-              type="button"
-              className={`${styles.uploadBtn} ${styles.forestBtn}`}
-              onClick={handlePlantForest}
-            >
-              ⬆ 种一片森林
-            </button>
-            <div className={styles.itemTip}>
-              叶片随风摆动 · 开启环境后随风速 / 雨雪联动 · 自动避让古建与指南针
-            </div>
-          </div>
+          <div className={styles.itemTip}>选中「树 / 花 / 草」后，在右侧浮动菜单设置模型与参数</div>
         </div>
       )}
 
@@ -508,6 +411,7 @@ export default function CategoryPanel(): JSX.Element | null {
         </div>
       )}
 
+      </div>
       <input
         ref={modelInputRef}
         type="file"

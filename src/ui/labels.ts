@@ -3,6 +3,7 @@
  * 纯常量模块，不包含组件，避免影响 react-refresh 的组件导出检查。
  */
 import type {
+  BuildStyle,
   DoorStyle,
   DoorType,
   EditorCategory,
@@ -207,4 +208,29 @@ export const CATEGORY_LABELS: Record<EditorCategory, string> = {
   items: 'Items',
   nature: 'Nature',
   paint: 'Paint',
+};
+
+/** Build 分类的分段控件选项（仿 Pascal 的 Regular / Isolated painting） */
+export const BUILD_STYLE_OPTIONS: ReadonlyArray<{
+  value: BuildStyle;
+  label: string;
+  title: string;
+}> = [
+  { value: 'modern', label: '现代建筑', title: '现代建筑：建墙 / 开窗 / 门 / 楼梯 / 屋顶等构件' },
+  { value: 'ancient', label: '古代建筑', title: '古代建筑：古建 / 古建装修 / 古建踏跺' },
+];
+
+const BUILD_SITE_TOOLS: ReadonlySet<ToolName> = new Set(['terrain', 'path_paint']);
+const BUILD_ANCIENT_TOOLS: ReadonlySet<ToolName> = new Set([
+  'building',
+  'building_decor',
+  'building_step',
+]);
+
+/** 按当前建筑体系筛选 Build 工具：场地工具（地形 / 绘制地形）两种体系都保留 */
+export const BUILD_STYLE_TOOLS: Record<BuildStyle, readonly CategoryToolItem[]> = {
+  modern: BUILD_TOOL_ITEMS.filter((item) => !BUILD_ANCIENT_TOOLS.has(item.tool)),
+  ancient: BUILD_TOOL_ITEMS.filter(
+    (item) => BUILD_SITE_TOOLS.has(item.tool) || BUILD_ANCIENT_TOOLS.has(item.tool),
+  ),
 };
