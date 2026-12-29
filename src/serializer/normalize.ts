@@ -11,7 +11,7 @@
 import { normalizeBData } from '../building/core/spec';
 import { normalizeDecorList } from '../building/decor';
 import type { BuildingInstance, BuildingRec } from '../building/types';
-import type { PascalPool, PascalPond, PondProp, PoolFinish, PoolShape, WaterPreset, WaterQuality } from '../pascalWater/types';
+import type { PascalPool, PascalPond, PascalRiver, PondProp, PoolFinish, PoolShape, WaterPreset, WaterQuality } from '../pascalWater/types';
 import type {
   CityScene,
   CityTransform,
@@ -662,6 +662,7 @@ export function normalizeScene(value: unknown): SceneData {
   // 可选 Pascal 水体字段：仅在存档中出现时才规范化输出，保持旧存档字段集合与往返一致
   if (value.pascalPonds !== undefined) result.pascalPonds = pascalPondsValue(value.pascalPonds);
   if (value.pascalPools !== undefined) result.pascalPools = pascalPoolsValue(value.pascalPools);
+  if (value.pascalRivers !== undefined) result.pascalRivers = pascalRiversValue(value.pascalRivers);
   return result;
 }
 
@@ -728,8 +729,9 @@ function pascalPoolsValue(raw: unknown): PascalPool[] {
     const overrides: Partial<Record<string, number | string>> = {};
     if (isRecord(item['waterOverrides'])) {
       for (const [k, v] of Object.entries(item['waterOverrides'])) {
-        if (typeof v === 'number' && Number.isFinite(v)) overrides[k] = v;
-        else if (typeof v === 'string') overrides[k] = v;
+        if (typeof v === 'number' && Number.isFinite(v)) {
+          overrides[k] = k === 'underwaterTransparency' ? Math.max(0, Math.min(0.9, v)) : v;
+        } else if (typeof v === 'string') overrides[k] = v;
       }
     }
     out.push({
@@ -739,6 +741,8 @@ function pascalPoolsValue(raw: unknown): PascalPool[] {
       rx: Math.max(0.5, finiteOr(item['rx'], 4)),
       rz: Math.max(0.5, finiteOr(item['rz'], 2.5)),
       depth: Math.max(0.3, finiteOr(item['depth'], 1.5)),
+      bankWidth: typeof item['bankWidth'] === 'number' && Number.isFinite(item['bankWidth'])
+        ? Math.max(0.8, Math.min(6, item['bankWidth'])) : undefined,
       waterLevel: finiteOr(item['waterLevel'], -0.12),
       shape: POOL_SHAPES.includes(item['shape'] as PoolShape) ? item['shape'] as PoolShape : 'rectangle',
       interiorFinish: POOL_FINISHES.includes(item['interiorFinish'] as PoolFinish)
@@ -747,6 +751,51 @@ function pascalPoolsValue(raw: unknown): PascalPool[] {
         ? item['waterPreset'] as WaterPreset : 'crystal-clear',
       waterMode: item['waterMode'] === 'calm' || item['waterMode'] === 'storm' ? item['waterMode'] : 'base',
       waterOverrides: Object.keys(overrides).length > 0 ? overrides : undefined,
+      name: typeof item['name'] === 'string' ? item['name'] : undefined,
+    });
+  }
+  return out;
+}
+
+function pascalRiversValue(raw: unknown): PascalRiver[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PascalRiver[] = [];
+  for (const item of raw) {
+    if (!isRecord(item) || typeof item['id'] !== 'string') continue;
+    const centerline: Array<readonly [number, number]> = [];
+    if (Array.isArray(item['centerline'])) {
+      for (const p of item['centerline']) {
+        if (!Array.isArray(p) || p.length !== 2) continue;
+        centerline.push([finiteOr(p[0], 0), finiteOr(p[1], 0)]);
+      }
+    }
+    if (centerline.length < 2) continue;
+    const quality = WATER_QUALITIES.includes(item['quality'] as WaterQuality)
+      ? item['quality'] as WaterQuality : 'clear';
+    out.push({
+      id: item['id'],
+      centerline,
+      width: Math.max(1.5, Math.min(30, finiteOr(item['width'], 4))),
+      depth: Math.max(0.4, Math.min(8, finiteOr(item['depth'], 1.4))),
+      drop: Math.max(0, Math.min(20, finiteOr(item['drop'], 2.2))),
+      steps: Math.max(1, Math.min(5, Math.round(finiteOr(item['steps'], 2)))),
+      rockDensity: Math.max(0, Math.min(1, finiteOr(item['rockDensity'], 0.65))),
+      splashStrength: Math.max(0, Math.min(1.5, finiteOr(item['splashStrength'], 0.8))),
+      quality,
+      waterCover: typeof item['waterCover'] === 'number' && Number.isFinite(item['waterCover'])
+        ? Math.max(0.1, Math.min(0.9, item['waterCover'])) : undefined,
+      curvature: Math.max(0, Math.min(1, finiteOr(item['curvature'], 0.55))),
+      widthVariation: Math.max(0, Math.min(1, finiteOr(item['widthVariation'], 0.4))),
+      randomSeed: typeof item['randomSeed'] === 'number' && Number.isFinite(item['randomSeed'])
+        ? Math.max(0, Math.min(999999, Math.round(item['randomSeed']))) : undefined,
+      flowSpeed: Math.max(0.2, Math.min(2.5, finiteOr(item['flowSpeed'], 1))),
+      bankFadeWidth: typeof item['bankFadeWidth'] === 'number' && Number.isFinite(item['bankFadeWidth'])
+        ? Math.max(0, Math.min(1.4, item['bankFadeWidth'])) : undefined,
+      wetBankWidth: typeof item['wetBankWidth'] === 'number' && Number.isFinite(item['wetBankWidth'])
+        ? Math.max(0.2, Math.min(2.8, item['wetBankWidth'])) : undefined,
+      useExistingBed: item['useExistingBed'] === true ? true : undefined,
+      waterLevelOffset: typeof item['waterLevelOffset'] === 'number' && Number.isFinite(item['waterLevelOffset'])
+        ? Math.max(-0.3, Math.min(2.5, item['waterLevelOffset'])) : undefined,
       name: typeof item['name'] === 'string' ? item['name'] : undefined,
     });
   }

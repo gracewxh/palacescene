@@ -1,6 +1,6 @@
 /**
- * Pascal 池塘水质参数与「泳池水面形式」的池水材质。
- * 池塘直接复用泳池的 POOL_WATER_VERTEX_SHADER / POOL_WATER_FRAGMENT_SHADER
+ * Pascal 天然湖水质参数与「人工湖水面形式」的池水材质。
+ * 天然湖直接复用人工湖的 POOL_WATER_VERTEX_SHADER / POOL_WATER_FRAGMENT_SHADER
  * 与同一张屏幕折射副本，透出真实地形水底；仅以 Pascal 四档水质的浅/深水色、
  * 顶点水深与岸线参数驱动 uniform，不再使用平涂雾面水色覆盖。
  */
@@ -9,6 +9,7 @@ import {
   POOL_WATER_FRAGMENT_SHADER,
   POOL_WATER_VERTEX_SHADER,
   poolSharedUniforms,
+  setPascalWaterLighting,
   tickPoolWater,
 } from './poolWaterEffect';
 import { WATER_PRESET_TEXTURES, loadWaterTexture } from './poolPresets';
@@ -94,7 +95,7 @@ export const POND_WATER_APPEARANCE: Readonly<Record<WaterQuality, PondWaterAppea
   },
 };
 
-/** 兼容旧导出的池塘共享时钟（时钟实体已统一到 poolSharedUniforms） */
+/** 兼容旧导出的天然湖共享时钟（时钟实体已统一到 poolSharedUniforms） */
 export const pondSharedUniforms = {
   get uPondTime() { return poolSharedUniforms.uTime; },
   get uPondSunDir() { return poolSharedUniforms.uSunDir; },
@@ -109,13 +110,13 @@ export const pondSharedUniforms = {
 
 export function tickPondWater(dt: number): void {
   tickPoolWater(dt);
-  // 仅有池塘（无泳池）时仍推进双层滚动法线；有泳池时由波模拟按固定步长覆盖
+  // 仅有天然湖（无人工湖）时仍推进双层滚动法线；有人工湖时由波模拟按固定步长覆盖
   poolSharedUniforms.uMotionTime.value += dt;
 }
 
-/** 与主场景太阳方向同步，保证水面镜面反射与建筑阴影一致 */
+/** 与主场景太阳 / 月光方向同步，保证水面镜面反射、昼夜亮度与建筑阴影一致 */
 export function setPondSunDirection(dir: THREE.Vector3): void {
-  poolSharedUniforms.uSunDir.value.copy(dir).normalize();
+  setPascalWaterLighting(dir);
 }
 
 export interface PascalPondMaterialOptions {
@@ -141,7 +142,7 @@ const POND_CLARITY: Readonly<Record<WaterQuality, number>> = {
 };
 
 /**
- * 直接复用 Pascal 泳池水面着色器构建池塘水面：
+ * 直接复用 Pascal 人工湖水面着色器构建天然湖水面：
  * 屏幕空间深度差折射 + 双层滚动法线 + Fresnel 反射 + 镜面高光 + 接触遮蔽，
  * Pascal 四档水质决定浅/深水色与吸收强度，真实地形水底始终可见。
  */
@@ -171,6 +172,12 @@ export function createPascalPondMaterial(options: PascalPondMaterialOptions): TH
     uSkyBottom: poolSharedUniforms.uSkyBottom,
     uGroundColor: poolSharedUniforms.uGroundColor,
     uAmbient: poolSharedUniforms.uAmbient,
+    uNightFactor: poolSharedUniforms.uNightFactor,
+    uUnderwaterTransparency: poolSharedUniforms.uUnderwaterTransparency,
+    uCloudCover: poolSharedUniforms.uCloudCover,
+    uWindDir: poolSharedUniforms.uWindDir,
+    uDetailScale: poolSharedUniforms.uDetailScale,
+    uDetailStrength: poolSharedUniforms.uDetailStrength,
     uTime: poolSharedUniforms.uTime,
     uMotionTime: poolSharedUniforms.uMotionTime,
     uStormIntensity: poolSharedUniforms.uStormIntensity,
@@ -186,7 +193,7 @@ export function createPascalPondMaterial(options: PascalPondMaterialOptions): TH
     uReflectionStrength: { value: 0.55 },
     uReflectionFresnel: { value: 5 },
     uReflectionDistortion: { value: 1.2 },
-    // 与 Pascal crystal-clear 泳池一致的核心透射参数（0.2）：
+    // 与 Pascal crystal-clear 人工湖一致的核心透射参数（0.2）：
     // 水色为主体、真实水底清晰透出并按波纹扭曲；「水色浓度」越小越通透
     uRefractionStrength: { value: Math.min(0.75, Math.max(0.1, 0.85 - cover * 1.5)) },
     uCausticsStrength: { value: 0 },

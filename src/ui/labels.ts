@@ -189,9 +189,9 @@ export const BUILD_TOOL_ITEMS: readonly CategoryToolItem[] = [
   },
   {
     tool: 'pool',
-    label: '泳池',
-    en: 'Pool',
-    title: 'Pascal 瓷砖泳池：点击地面放置，右侧检查器调水预设 / 瓷砖 / 波浪',
+    label: '人工湖',
+    en: 'Artificial Lake',
+    title: 'Pascal 人工湖：点击地面放置，右侧检查器调水预设 / 湖底卵石 / 波浪',
   },
 ];
 
@@ -201,9 +201,15 @@ export const NATURE_TOOL_ITEMS: readonly CategoryToolItem[] = [
   { tool: 'grass', label: '草', en: 'Grass', title: '种草（支持导入本地 .glb）' },
   {
     tool: 'pond',
-    label: '池塘',
-    en: 'Pond',
-    title: 'Pascal 池塘：点击洼地按盆地蓄水，右侧调水位 / 水质 / 睡莲锦鲤',
+    label: '天然湖',
+    en: 'Natural Lake',
+    title: 'Pascal 天然湖：点击洼地按盆地蓄水，右侧调水位 / 水质 / 水草 / 睡莲锦鲤',
+  },
+  {
+    tool: 'river',
+    label: '河流',
+    en: 'River',
+    title: 'Pascal 河流：按住拖动画河道，自动生成高度差跌坎与落水击石，右侧调参',
   },
 ];
 
@@ -211,7 +217,7 @@ export const NATURE_TOOL_ITEMS: readonly CategoryToolItem[] = [
 export const CATEGORY_TOOLS: Record<EditorCategory, readonly ToolName[]> = {
   build: BUILD_TOOL_ITEMS.map((item) => item.tool),
   items: ['item'],
-  nature: ['tree', 'flower', 'grass', 'pond'],
+  nature: ['tree', 'flower', 'grass', 'pond', 'river'],
   paint: ['paint'],
 };
 

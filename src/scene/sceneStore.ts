@@ -1345,8 +1345,9 @@ export const useSceneStore = create<SceneState>()((set, get) => {
         ? Float32Array.from(heights)
         : new Float32Array(TERRAIN_VERTEX_COUNT);
     applyTerrainHeights(geo, base);
-    // Pascal 泳池通过地形轮廓开洞实现，高度图始终保持基础地形，不挖池外大坑
-    useWaterStore.getState().setTerrainHeights(base);
+    // Pascal 人工湖通过轮廓开洞实现，河流通过高度图真实雕刻阶梯河谷
+    const displayHeights = useWaterStore.getState().setTerrainHeights(base);
+    applyTerrainHeights(geo, displayHeights);
     const terrain = buildTerrain({ geometry: geo });
     if (!(terrain instanceof THREE.Mesh)) {
       set({ terrainMesh: null });
@@ -1660,7 +1661,11 @@ export const useSceneStore = create<SceneState>()((set, get) => {
 
     // 地形高度
     rebuildTerrain({ terrainHeights: data.terrainHeights });
-    useWaterStore.getState().replaceAll(data.pascalPonds ?? [], data.pascalPools ?? []);
+    useWaterStore.getState().replaceAll(
+      data.pascalPonds ?? [],
+      data.pascalPools ?? [],
+      data.pascalRivers ?? [],
+    );
 
     const groups = get().groups;
     if (groups) {
@@ -1909,6 +1914,7 @@ export const useSceneStore = create<SceneState>()((set, get) => {
       buildings,
       pascalPonds: useWaterStore.getState().ponds,
       pascalPools: useWaterStore.getState().pools,
+      pascalRivers: useWaterStore.getState().rivers,
     };
   };
 
@@ -3477,9 +3483,11 @@ export const useSceneStore = create<SceneState>()((set, get) => {
   };
 
   const terrainHeightsArrayImpl = (): number[] => {
+    // 存档只保存不含河流 / 人工湖开挖的基础地形，读档时由 waterStore 重算显示高度，避免重复下挖
+    const base = useWaterStore.getState().baseTerrainHeights;
     const mesh = get().terrainMesh;
-    if (!mesh) return [];
-    const raw = readTerrainHeights(mesh.geometry);
+    if (!base && !mesh) return [];
+    const raw = base ?? readTerrainHeights(mesh!.geometry);
     let hasAny = false;
     for (let i = 0; i < raw.length; i += 1) {
       if (Math.abs(raw[i]) > 1e-6) {

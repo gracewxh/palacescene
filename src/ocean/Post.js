@@ -96,7 +96,15 @@ export class Post {
           vec3 rd = toFrag / max(viewDist, 1e-3);
 
           // Beer-Lambert absorption toward the deep-water colour.
-          float dist = min(viewDist, uMaxDist * 3.0);
+          // 天空 / 无深度远景按视线穿过水面的真实水层厚度吸收，而不是远平面距离；
+          // 否则水下抬头时整片天空会被吞成纯蓝，只剩带深度的树木保留透视。
+          bool skyPixel = d >= 0.9999;
+          float surfaceDist = uSurfaceY > uCameraPos.y && rd.y > 0.001
+            ? (uSurfaceY - uCameraPos.y) / rd.y
+            : viewDist;
+          float dist = skyPixel
+            ? min(surfaceDist * 1.2 + 0.6, 14.0)
+            : min(viewDist, uMaxDist * 3.0);
           vec3 trans = exp(-uExtinction * dist);
           vec3 col2 = col * trans + uDeepColor * (1.0 - trans) * uFogStrength;
 
@@ -319,22 +327,30 @@ export class Post {
     uw.uUnderwater.value = params.underwater ? 1 : 0;
     uw.uSurfaceY.value = params.surfaceY;
 
-    // 1) underwater volumetrics → sceneRT
-    this._draw(this.underwaterMat, this.sceneRT);
-
-    // 1b) composite volumetric clouds over the (fogged) scene, HDR, before bloom
-    let sceneOut = this.sceneRT;
+    // 1) Composite volumetric clouds onto the HDR scene first. Clouds live above
+    //    the water surface, so they must always sit behind any underwater volume.
+    let sceneOut = hdrRT;
     if (params.cloudTexture) {
-      this.cloudCompositeMat.uniforms.tScene.value = this.sceneRT.texture;
+      this.cloudCompositeMat.uniforms.tScene.value = hdrRT.texture;
       this.cloudCompositeMat.uniforms.tClouds.value = params.cloudTexture;
-      this._draw(this.cloudCompositeMat, this.sceneRT2);
+      this._draw(this.cloudCompositeMat, this.sceneRT);
+      sceneOut = this.sceneRT;
+    }
+
+    // 1b) Underwater volumetrics: absorbs both the scene and the clouds behind
+    //    the water surface, with volumetric shafts. Kept after cloud composite
+    //    so clouds can never appear in front of lake / sea underwater views.
+    if (params.underwater) {
+      uw.tDiffuse.value = sceneOut.texture;
+      this._draw(this.underwaterMat, this.sceneRT2);
       sceneOut = this.sceneRT2;
     }
 
-    // 1c) weather particles over the composited clouds, before bloom / ACES.
+    // 1c) Weather particles over the composited clouds, before bloom / ACES.
     // Rain and snow sample the main-scene depth in their own shader, so they stay
     // in front of high-altitude clouds while buildings and terrain still occlude them.
-    if (params.overlayParticles && params.overlayParticles.length > 0) {
+    // Underwater, particles stay above the surface and are absorbed with the sky.
+    if (!params.underwater && params.overlayParticles && params.overlayParticles.length > 0) {
       const prevAutoClear = this.renderer.autoClear;
       this.renderer.autoClear = false;
       this.renderer.setRenderTarget(sceneOut);

@@ -30,7 +30,7 @@ export class SelectTool extends BaseTool {
   readonly id = 'select' as const;
   protected readonly cursor = 'default';
   protected readonly hintText =
-    '点击选择墙 / 门窗 / 池塘 / 泳池等对象 · Delete 删除选中对象 · ESC 清空选择 · Ctrl+Z 撤销';
+    '点击选择墙 / 门窗 / 天然湖 / 人工湖 / 河流等对象 · Delete 删除选中对象 · ESC 清空选择 · Ctrl+Z 撤销';
 
   onPointerDown(event: Parameters<BaseTool['onPointerDown']>[0]): void {
     if (event.button !== undefined && event.button !== 0) return;
@@ -61,7 +61,9 @@ export class SelectTool extends BaseTool {
     else ed.clearSelection();
   }
 
-  private pickPascalWater(event: Parameters<BaseTool['onPointerUp']>[0]): { kind: 'pond' | 'pool'; id: string } | null {
+  private pickPascalWater(
+    event: Parameters<BaseTool['onPointerUp']>[0],
+  ): { kind: 'pond' | 'pool' | 'river'; id: string } | null {
     const root = this.ctx?.scene.getObjectByName('pascal-water');
     if (!root || !this.ctx) return null;
     const raycaster = raycasterFromEvent(this.ctx, event);
@@ -71,14 +73,17 @@ export class SelectTool extends BaseTool {
     for (const hit of hits) {
       let cur: THREE.Object3D | null = hit.object;
       let id: string | null = null;
-      let isPool = false;
+      let kind: 'pond' | 'pool' | 'river' | null = null;
       while (cur && cur !== root.parent) {
         if (typeof cur.userData['waterId'] === 'string') id = cur.userData['waterId'] as string;
-        if (cur.userData['isPascalPool'] === true) isPool = true;
-        if (cur.userData['isPascalPond'] === true) isPool = false;
+        const wk = cur.userData['waterKind'];
+        if (wk === 'river' || wk === 'pool' || wk === 'pond') kind = wk;
+        else if (cur.userData['isPascalRiver'] === true) kind = 'river';
+        else if (cur.userData['isPascalPool'] === true && kind !== 'pond') kind = 'pool';
+        else if (cur.userData['isPascalPond'] === true) kind = 'pond';
         cur = cur.parent;
       }
-      if (id !== null) return { kind: isPool ? 'pool' : 'pond', id };
+      if (id !== null) return { kind: kind ?? 'pond', id };
     }
     return null;
   }
@@ -87,7 +92,9 @@ export class SelectTool extends BaseTool {
     if (event.key !== 'Delete' && event.key !== 'Backspace') return false;
     const waterStore = useWaterStore.getState();
     if (waterStore.selected) {
-      const label = waterStore.selected.kind === 'pond' ? 'Pascal 池塘' : 'Pascal 泳池';
+      const label = waterStore.selected.kind === 'pond'
+        ? 'Pascal 天然湖'
+        : waterStore.selected.kind === 'river' ? 'Pascal 河流' : 'Pascal 人工湖';
       waterStore.removeWater(waterStore.selected.id);
       pushHistory(`删除${label}`);
       return true;

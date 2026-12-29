@@ -1448,7 +1448,7 @@ function Inspector(): JSX.Element {
             <div className={styles.empty} data-inspector-empty>
               未选择元素
               <br />
-              <b>提示：</b>切到「选择」工具，点击窗户 / 池塘 / 泳池即可在这里实时调节属性。
+              <b>提示：</b>切到「选择」工具，点击窗户 / 天然湖 / 人工湖即可在这里实时调节属性。
             </div>
           ) : (
             renderEditor(entity)

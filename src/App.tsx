@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type * as THREE from 'three';
 import styles from './App.module.css';
 import { BuildingOverlay } from './building/BuildingOverlay';
@@ -9,6 +9,7 @@ import { applyLevelVisibility } from './scene/levelVisibility';
 import { applyRailingHighlight, SelectionBoxOverlay } from './scene/selectionHighlight';
 import { createSceneHistoryAdapter, setSeaFloorY, useSceneStore } from './scene/sceneStore';
 import { WalkController, WALK_COAST_HINT, WALK_HINT } from './scene/WalkController';
+import { lakeUnderwaterAt, useWaterStore } from './pascalWater/waterStore';
 import { moveCameraToShore } from './scene/shoreView';
 import {
   animateBuildingOpenings,
@@ -89,6 +90,7 @@ export default function App(): JSX.Element {
   const environmentEnabled = useEditorStore((state) => state.environmentEnabled);
   const envCollapsed = useUiStore((state) => state.collapsed.env);
   const oceanEnabled = useEditorStore((state) => state.coastParams.oceanEnabled === true);
+  const [underwaterLakeLabel, setUnderwaterLakeLabel] = useState<string | null>(null);
   useHistoryShortcuts(true);
 
   // 预览模式：body 加 preview-mode class（CSS 兜底隐藏编辑 UI + 光标手势），退出时移除
@@ -231,6 +233,20 @@ export default function App(): JSX.Element {
       useSceneStore.getState().animateTreeAnimations(dt);
       const buildingOpeningChanged = animateBuildingOpenings(dt);
       selectionBox.updateIfAnimating(cityOpeningChanged || buildingOpeningChanged);
+      // 人工湖 / 天然湖：相机低于水面时显示对应水下标记（与海洋水下逻辑解耦）
+      const lakeUnder = lakeUnderwaterAt(
+        perspectiveCamera.position.x,
+        perspectiveCamera.position.y,
+        perspectiveCamera.position.z,
+        useWaterStore.getState(),
+      );
+      const label = lakeUnder === null ? null : lakeUnder.kind === 'pool' ? '人工湖' : '天然湖';
+      setUnderwaterLakeLabel((prev) => (prev === label ? prev : label));
+      // 水下仰视时收起接地罗盘的太阳轨迹弧线，避免辅助线像实体管一样穿过水面画面
+      const solarArc = useSceneStore.getState().attachedScene?.getObjectByName('compass-solar-arc');
+      if (solarArc && solarArc.visible === (lakeUnder !== null)) {
+        solarArc.visible = lakeUnder === null;
+      }
       // 环境「海洋」：轮询相机是否入水，驱动面板的「水下」标记
       if (useEditorStore.getState().coastParams.oceanEnabled === true) {
         const under = manager.isCoastUnderwater?.() ?? false;
@@ -350,8 +366,10 @@ export default function App(): JSX.Element {
         const ui = useUiStore.getState();
         const seaOn = state.environmentEnabled && state.coastParams.oceanEnabled === true;
         if (state.mode === 'walk') {
-          // 漫游是第一人称透视：强制回到 3D 视图
+          // 漫游是第一人称透视：强制回到 3D 视图，并清掉编辑工具的网格点阵 / 预览线，
+          // 避免它们在漫游（尤其水下仰视）画面里残留成白点或斜线
           if (state.viewMode !== '3d') state.setViewMode('3d');
+          manager.getOverlay()?.resetAll();
           ui.setWalkLocked(false);
           ui.setInteractPrompt(null);
           promptCache = null;
@@ -521,6 +539,11 @@ export default function App(): JSX.Element {
           {walkLocked && interactPrompt !== null && (
             <div className={styles.interactTip} data-interact-tip>
               {interactPrompt}
+            </div>
+          )}
+          {underwaterLakeLabel !== null && (
+            <div className={styles.interactTip} data-pool-underwater>
+              水下 · {underwaterLakeLabel}
             </div>
           )}
         </div>

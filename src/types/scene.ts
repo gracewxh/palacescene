@@ -1,5 +1,5 @@
 import type { BuildingRec } from '../building/types';
-import type { PascalPool, PascalPond } from '../pascalWater/types';
+import type { PascalPool, PascalPond, PascalRiver } from '../pascalWater/types';
 import type {
   CityScene,
   Flora,
@@ -57,8 +57,10 @@ export interface SceneData extends TerrainData, PaintData {
   flora: Flora[];
   /** 古建实体（阶段 1：参数化生成的整栋古建，参数快照与放置位姿都入库） */
   buildings: BuildingRec[];
-  /** Pascal 池塘（地形洼地盆地 + 四档水质 + 岸线 / 睡莲锦鲤） */
+  /** Pascal 天然湖（地形洼地盆地 + 四档水质 + 岸线 / 睡莲锦鲤） */
   pascalPonds?: PascalPond[];
-  /** Pascal 泳池（瓷砖池底 / 池壁 + 三档水面预设） */
+  /** Pascal 人工湖（自然湖式鹅卵石湖底 + 青草岸坡 + 三档水面预设） */
   pascalPools?: PascalPool[];
+  /** Pascal 河流（分级水平水面 + 高度差跌坎 + 落水击石） */
+  pascalRivers?: PascalRiver[];
 }

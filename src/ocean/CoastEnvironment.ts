@@ -28,7 +28,13 @@ import {
   coastGroundY,
 } from '../scene/coastGround';
 import { compassSunDirection } from './solarPath';
-import { hasPascalWater, setPascalWaterSurfaceVisible, setPoolRefractionTarget } from '../pascalWater';
+import {
+  hasPascalWater,
+  setPascalWaterSurfaceVisible,
+  setPoolRefractionTarget,
+  setPoolUnderwaterMatrices,
+  syncPascalWaterSky,
+} from '../pascalWater';
 import {
   TERRAIN_COLS,
   TERRAIN_SEG,
@@ -54,6 +60,8 @@ const SKIRT_RINGS = 8;
 /** 干沙 / 湿沙颜色（线性空间，配合顶点色） */
 const SAND_DRY = new THREE.Color(0.72, 0.63, 0.47);
 const SAND_WET = new THREE.Color(0.36, 0.3, 0.21);
+/** 人工湖 / 天然湖水下体积吸收颜色（与编辑器湖下雾同色） */
+const LAKE_UNDERWATER_COLOR = new THREE.Color('#1e7b96');
 
 /** 由 WeatherController 提供的云后粒子叠加接口 */
 export interface WeatherOverlay {
@@ -435,14 +443,23 @@ export class CoastEnvironment {
    * 3D 视图下渲染一帧：折射背景 → HDR 主场景 → 体积云 → 云后雨雪 → 水下 / 泛光 / ACES。
    * 雨雪粒子不参与主场景 pass（也不写深度），避免体积云把它们误当成远景天空而覆盖；
    * 云合成之后再单独绘制，并复用主场景深度做遮挡，保证建筑 / 地形仍能挡住雨雪。
+   * lakeUnderwater 为人工湖 / 天然湖的水下状态：此时云先合成、再由水体吸收，
+   * 保证体积云始终位于水下画面之后，不会盖在湖底与水面之前。
    */
   render(
     renderer: THREE.WebGLRenderer,
     scene: THREE.Scene,
     camera: THREE.PerspectiveCamera,
     overlay?: WeatherOverlay,
+    lakeUnderwater?: { surfaceY: number } | null,
   ): void {
     if (this.disposed || !this.active3d) return;
+    // 湖 / 河与海洋共用同一真实太阳方向、云覆盖率与涟漪细节（只读同步，不改任何海洋参数）
+    syncPascalWaterSky(this.sunDir, this.sky.uniforms.uCloudCover.value, {
+      scale: this.ocean.uniforms.uDetailScale.value,
+      strength: this.ocean.uniforms.uDetailStrength.value,
+      windDir: this.ocean.uniforms.uWindDir.value,
+    });
     renderer.setScissorTest(false);
     renderer.setViewport(0, 0, this.width, this.height);
     renderer.setClearColor(OCEAN_CONFIG.deepColor, 1);
@@ -452,9 +469,15 @@ export class CoastEnvironment {
     const particleVisibility = particles.map((p) => p.visible);
     for (const p of particles) p.visible = false;
 
-    // Pass A：折射背景（海面或 Pascal 泳池存在且非水下时执行；隐藏水面，保留瓷砖池衬与地形）
+    const seaUnderwater = this.seaEnabled && this.underwater;
+    const lakeUnder = !seaUnderwater ? (lakeUnderwater ?? null) : null;
+    const localizedUnderwater = seaUnderwater || lakeUnder !== null;
+
+    // Pass A：折射背景（隐藏水面，保留湖底、地形与天空）。
+    // 湖面水下时也必须刷新，否则水面着色器会一直读到入水前的旧帧，
+    // 导致仰视时天空 / 树木与湖底错位，斯涅尔窗无法得到当前帧的真实外界。
     const hasWater = hasPascalWater(scene);
-    if ((this.seaEnabled || hasWater) && !this.underwater) {
+    if ((this.seaEnabled || hasWater) && (!localizedUnderwater || lakeUnder !== null)) {
       this.applyPassVisibility(true);
       if (hasWater) setPascalWaterSurfaceVisible(scene, false);
       renderer.setRenderTarget(this.refractionRT);
@@ -485,7 +508,25 @@ export class CoastEnvironment {
       this.clouds.render(this.dt, camera, this.hdrRT.depthTexture);
     }
 
-    // 后期：水下体积光 + 云合成 + 云后雨雪 + 泛光 + ACES 色调映射输出到屏幕
+    // 后期：云合成先于水下体积吸收，保证水下时云在水的后面；再雨雪 + 泛光 + ACES
+    const uw = this.post.underwaterMat.uniforms;
+    if (lakeUnder !== null) {
+      // 浅湖水体：只保留柔和青蓝水色，让水面外的树、天空与云层透出清晰透视
+      uw.uExtinction.value.set(0.075, 0.048, 0.035);
+      uw.uDeepColor.value.copy(LAKE_UNDERWATER_COLOR);
+      uw.uShaftColor.value.setRGB(0.85, 0.98, 0.95);
+      uw.uShaftDensity.value = 0.02;
+      uw.uMaxDist.value = 24;
+      uw.uFogStrength.value = 1;
+    } else {
+      uw.uExtinction.value.set(0.05, 0.031, 0.022);
+      uw.uDeepColor.value.copy(OCEAN_CONFIG.deepColor);
+      uw.uShaftColor.value.setRGB(1.0, 0.98, 0.9);
+      uw.uShaftDensity.value = 0.05;
+      uw.uMaxDist.value = 140;
+      uw.uFogStrength.value = 1;
+    }
+    if (lakeUnder !== null) setPoolUnderwaterMatrices(camera);
     this.invProjView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert();
     this.post.render(this.hdrRT, {
       invProjView: this.invProjView,
@@ -494,8 +535,8 @@ export class CoastEnvironment {
       overlayParticles: particles,
       sunDir: this.sunDir,
       time: this.time,
-      underwater: this.seaEnabled && this.underwater,
-      surfaceY: this.seaLevel,
+      underwater: localizedUnderwater,
+      surfaceY: lakeUnder !== null ? lakeUnder.surfaceY : this.seaLevel,
       cloudTexture: this.clouds.enabled ? this.clouds.texture : null,
     });
   }

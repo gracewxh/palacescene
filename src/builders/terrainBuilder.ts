@@ -292,7 +292,7 @@ export function heightsChanged(geo: THREE.BufferGeometry, snapshot: ArrayLike<nu
    --------------------------------------------------------- */
 
 /* ---------------------------------------------------------
-   Pascal 泳池地形开洞：轮廓内片元丢弃，池外地面保持原高度
+   Pascal 人工湖地形开洞：轮廓内片元丢弃，池外地面保持原高度
    --------------------------------------------------------- */
 const MAX_POOL_CUTOUTS = 8;
 const MAX_POOL_CUTOUT_POINTS = 64;
@@ -305,7 +305,32 @@ export const terrainPoolCutoutUniforms = {
   uPoolCutoutCounts: { value: new Int32Array(MAX_POOL_CUTOUTS) },
 };
 
-/** 更新泳池轮廓裁剪多边形（世界 XZ）；不修改地形高度图，池外完全平整 */
+/** 河谷湿润带遮罩：抑制高度自动铺出的沙带在河岸形成锯齿土色边 */
+export const RIVER_BANK_MASK_SIZE = 256;
+const emptyBankMask = new Uint8Array(RIVER_BANK_MASK_SIZE * RIVER_BANK_MASK_SIZE);
+export const terrainRiverBankMaskUniform = {
+  value: new THREE.DataTexture(
+    emptyBankMask,
+    RIVER_BANK_MASK_SIZE,
+    RIVER_BANK_MASK_SIZE,
+    THREE.RedFormat,
+  ),
+};
+terrainRiverBankMaskUniform.value.magFilter = THREE.LinearFilter;
+terrainRiverBankMaskUniform.value.minFilter = THREE.LinearFilter;
+terrainRiverBankMaskUniform.value.wrapS = THREE.ClampToEdgeWrapping;
+terrainRiverBankMaskUniform.value.wrapT = THREE.ClampToEdgeWrapping;
+terrainRiverBankMaskUniform.value.needsUpdate = true;
+
+export function setTerrainRiverBankMask(mask: Uint8Array): void {
+  const tex = terrainRiverBankMaskUniform.value;
+  const data = tex.image.data as Uint8Array;
+  data.fill(0);
+  data.set(mask.subarray(0, data.length));
+  tex.needsUpdate = true;
+}
+
+/** 更新人工湖轮廓裁剪多边形（世界 XZ）；不修改地形高度图，池外完全平整 */
 export function setTerrainPoolCutouts(
   outlines: ReadonlyArray<ReadonlyArray<readonly [number, number]>>,
 ): void {
@@ -358,6 +383,7 @@ export function installTerrainPoolCutout(terrain: THREE.Object3D): void {
       prevCompile(shader, renderer);
       shader.uniforms.uPoolCutoutPoints = terrainPoolCutoutUniforms.uPoolCutoutPoints;
       shader.uniforms.uPoolCutoutCounts = terrainPoolCutoutUniforms.uPoolCutoutCounts;
+      shader.uniforms.uRiverBankMask = terrainRiverBankMaskUniform;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec2 vPoolCutoutPos;')
         .replace(
@@ -401,6 +427,7 @@ export function terrainSplatMaterial(opts: TerrainSplatOptions): THREE.MeshStand
     shader.uniforms.uSandRange = { value: new THREE.Vector2(sand[0], sand[1]) };
     shader.uniforms.uRockRange = { value: new THREE.Vector2(rock[0], rock[1]) };
     shader.uniforms.uWaterCustom = { value: opts.waterCustom ? 1 : 0 };
+    shader.uniforms.uRiverBankMask = terrainRiverBankMaskUniform;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -431,6 +458,7 @@ export function terrainSplatMaterial(opts: TerrainSplatOptions): THREE.MeshStand
       uniform vec2 uSandRange;
       uniform vec2 uRockRange;
       uniform float uWaterCustom;
+      uniform sampler2D uRiverBankMask;
       varying vec3 vTerrainPos;
       varying float vTerrainH;`,
       )
@@ -438,10 +466,13 @@ export function terrainSplatMaterial(opts: TerrainSplatOptions): THREE.MeshStand
         '#include <map_fragment>',
         `
       vec2 tp = vTerrainPos.xz;
+      vec2 mUv = vec2(0.5 + tp.x / uTerrainSize, 0.5 - tp.y / uTerrainSize);
 
       // 1. 高度混合：草（常态）→ 沙（低洼）→ 岩（高处）
+      // 河谷带抑制自动沙色，避免 1.56m 粗地形高度等值线在岸边咬出锯齿土色边
       vec3 splat = texture2D(texGrass, tp * 0.20).rgb;
-      float sandW = 1.0 - smoothstep(uSandRange.x, uSandRange.y, vTerrainH);
+      float bankMask = texture2D(uRiverBankMask, mUv).r;
+      float sandW = (1.0 - smoothstep(uSandRange.x, uSandRange.y, vTerrainH)) * (1.0 - bankMask);
       splat = mix(splat, texture2D(texSand, tp * 0.45).rgb, sandW);
       float rockW = smoothstep(uRockRange.x, uRockRange.y, vTerrainH);
       splat = mix(splat, texture2D(texRock, tp * 0.16).rgb, rockW);
@@ -449,7 +480,6 @@ export function terrainSplatMaterial(opts: TerrainSplatOptions): THREE.MeshStand
       splat = clamp((splat - 0.5) * 1.16 + 0.5, 0.0, 1.0);
 
       // 2. 遮罩：R 通道铺路，B 通道挖河（河压在路上面）
-      vec2 mUv = vec2(0.5 + tp.x / uTerrainSize, 0.5 - tp.y / uTerrainSize);
       vec4 mk = texture2D(texMask, mUv);
       splat = mix(splat, texture2D(texRoad, tp * 0.28).rgb, clamp(mk.r, 0.0, 1.0));
 

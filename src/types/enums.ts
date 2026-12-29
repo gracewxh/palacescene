@@ -126,6 +126,7 @@ export const TOOL_NAMES = [
   'building_step',
   'pond',
   'pool',
+  'river',
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 

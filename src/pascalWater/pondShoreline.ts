@@ -289,7 +289,7 @@ function pointAlongSegments(segments: readonly ShoreSegment[], targetDistance: n
   }
   return segments.at(-1)?.second ?? null;
 }
-function createRockGeometry(): THREE.IcosahedronGeometry {
+export function createRockGeometry(): THREE.IcosahedronGeometry {
   const geometry = new THREE.IcosahedronGeometry(0.5, 0);
   const positions = geometry.getAttribute('position');
   for (let index = 0; index < positions.count; index += 1) {

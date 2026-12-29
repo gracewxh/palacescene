@@ -27,6 +27,7 @@ import {
   buildingOpeningTargets,
   isOpenBuildingOpeningObject,
 } from '../building/buildingOpenings';
+import { poolSurfaceAt, useWaterStore, type PoolWalkSurface } from '../pascalWater/waterStore';
 
 export { EYE_H, pointInPolygon };
 /** 允许直接迈上去的最大高差（米）：比一级台阶略高、远小于层高 */
@@ -433,6 +434,26 @@ export function collectBuildingColliderMeshes(roots: readonly THREE.Object3D[]):
   return collectBuildingWalkTargets(roots.filter((root) => root.visible)).colliders;
 }
 
+/**
+ * 人工湖入水后的眼高：脚面低于水面时，视线降到水面下约 0.28m（不小于 0.5m），
+ * 使 1.5m 深的人工湖也能真正「走到水下」而不是眼睛露在水面上方。
+ */
+export function walkEyeHeightAt(
+  x: number,
+  z: number,
+  groundY: number,
+  poolSurfaces: Readonly<Record<string, PoolWalkSurface>>,
+): number {
+  const pool = poolSurfaceAt(x, z, poolSurfaces);
+  if (!pool) return EYE_H;
+  const depth = pool.surfaceY - groundY;
+  if (depth <= 0.12) return EYE_H;
+  const swimEye = Math.max(0.5, Math.min(EYE_H, depth - 0.28));
+  const t = Math.min(1, Math.max(0, (depth - 0.12) / 0.43));
+  const smooth = t * t * (3 - 2 * t);
+  return EYE_H + (swimEye - EYE_H) * smooth;
+}
+
 /** 按上升 / 下降最大速度把当前眼高推向目标眼高（帧间平滑，避免楼梯上瞬跳） */
 export function smoothEyeY(currentEyeY: number, targetEyeY: number, dt: number): number {
   const diff = targetEyeY - currentEyeY;
@@ -618,7 +639,7 @@ export class WalkController {
     const ref = this.camera.position.y - EYE_H;
     const ground = this.sampleGround(x, z, ref);
     this.groundY = ground;
-    this.camera.position.y = ground + EYE_H;
+    this.camera.position.y = ground + this.eyeHeightAt(x, z, ground);
     this.camera.updateMatrixWorld(true);
   }
 
@@ -712,7 +733,8 @@ export class WalkController {
     const refY = Math.max(this.groundY, eyeFloorY);
     const ground = this.sampleGround(cam.position.x, cam.position.z, refY);
     this.groundY = ground;
-    cam.position.y = smoothEyeY(cam.position.y, ground + EYE_H, stepDt);
+    const eyeH = this.eyeHeightAt(cam.position.x, cam.position.z, ground);
+    cam.position.y = smoothEyeY(cam.position.y, ground + eyeH, stepDt);
   }
 
   dispose(): void {
@@ -751,7 +773,11 @@ export class WalkController {
 
   private readonly handleLock = (): void => {
     this.keys.clear();
-    this.groundY = this.camera.position.y - EYE_H;
+    this.groundY = this.sampleGround(
+      this.camera.position.x,
+      this.camera.position.z,
+      this.groundY,
+    );
     this.onLock?.();
   };
 
@@ -818,6 +844,11 @@ export class WalkController {
         this.groundScratch,
       ),
     });
+  }
+
+  /** 当前落脚点的眼高：进入人工湖水面以下时压低视线，让相机真正潜入水下 */
+  private eyeHeightAt(x: number, z: number, groundY: number): number {
+    return walkEyeHeightAt(x, z, groundY, useWaterStore.getState().poolSurfaces);
   }
 
   /** 同步古建漫游候选（古建根重建时注册表版本 +1，只在此时重建缓存） */

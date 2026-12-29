@@ -22,6 +22,8 @@ export class TerrainTool extends BaseTool {
 
   private geo: THREE.BufferGeometry | null = null;
   private snapshot: Float32Array | null = null;
+  /** 起笔时未叠加河流 / 人工湖开挖的基础高度图 */
+  private baseSnapshot: Float32Array | null = null;
   private sculpting = false;
 
   protected override onDeactivate(): void {
@@ -41,6 +43,9 @@ export class TerrainTool extends BaseTool {
 
     this.geo = mesh.geometry;
     this.snapshot = snapshotHeights(this.geo);
+    this.baseSnapshot = useWaterStore.getState().baseTerrainHeights
+      ? Float32Array.from(useWaterStore.getState().baseTerrainHeights!)
+      : null;
     this.sculpting = true;
     this.applySculpt(p.x, p.z);
   }
@@ -69,16 +74,24 @@ export class TerrainTool extends BaseTool {
   private endStroke(commit: boolean): void {
     const geo = this.geo;
     const snap = this.snapshot;
+    const baseSnap = this.baseSnapshot;
     const wasSculpting = this.sculpting;
     this.sculpting = false;
     this.geo = null;
     this.snapshot = null;
+    this.baseSnapshot = null;
     if (!geo || !snap || !wasSculpting) return;
     if (heightsChanged(geo, snap)) {
       geo.computeBoundingSphere();
       geo.computeBoundingBox();
-      // 地形洼地变化后重建 Pascal 池塘水面（地形高度图不含泳池开挖，直接回写即可）
-      useWaterStore.getState().setTerrainHeights(readTerrainHeights(geo));
+      // 把「显示高度增量」回写到基础高度，再由 waterStore 重算河流河谷与人工湖坑，
+      // 保证雕刻不重复叠加开挖深度（undoPoolExcavation 的等价通用做法）
+      const displayAfter = readTerrainHeights(geo);
+      const nextBase =
+        baseSnap && baseSnap.length === displayAfter.length
+          ? Float32Array.from(baseSnap, (v, i) => v + (displayAfter[i]! - snap[i]!))
+          : displayAfter;
+      useWaterStore.getState().setTerrainHeights(nextBase);
       if (commit) pushHistory('雕刻地形');
     }
   }

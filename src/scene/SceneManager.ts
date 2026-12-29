@@ -29,10 +29,11 @@ import {
   zoomOrthoHalfHeight,
 } from './viewCamera';
 import type { PointerCameraViewport } from './viewCamera';
+import { lakeUnderwaterAt } from '../pascalWater/waterStore';
 import {
   hasPascalWater,
   poolWaveSimulation,
-  setPondSunDirection,
+  setPascalWaterLighting,
   setPascalWaterSurfaceVisible,
   setPoolRefractionTarget,
   useWaterStore,
@@ -163,6 +164,8 @@ export class SceneManager {
   private sunLight: THREE.DirectionalLight | null = null;
   /** 当前主光方向（太阳 / 月光），供阴影相机跟随时重建主光位置 */
   private sunDir = SUN_POSITION.clone().normalize();
+  /** 真实天文太阳方向（夜间位于地平线以下），供水体昼夜亮度判定使用 */
+  private solarDir = SUN_POSITION.clone().normalize();
   /** 阴影相机中心（按 8m 网格对齐），NaN 表示需要重新同步 */
   private shadowCenter = new THREE.Vector3(Number.NaN, 0, Number.NaN);
   private hemiLight: THREE.HemisphereLight | null = null;
@@ -215,7 +218,7 @@ export class SceneManager {
   private envSeaEnabled = false;
   /** 地面指南针（随环境层启用，关闭环境时完整移除） */
   private compass: GroundCompass | null = null;
-  /** 默认编辑器下 Pascal 泳池的屏幕折射副本（不含水面，保留瓷砖池衬与地形） */
+  /** 默认编辑器下 Pascal 人工湖的屏幕折射副本（不含水面，保留瓷砖池衬与地形） */
   private waterRefractionRT: THREE.WebGLRenderTarget | null = null;
 
   private constructor() {}
@@ -398,6 +401,7 @@ export class SceneManager {
 
   /** 海岸模式：编辑器场景主光共享海洋的太阳 / 月光方向与色温（阴影相机距离保持不变） */
   private applyCoastSun(sunDir: THREE.Vector3): void {
+    this.solarDir.copy(sunDir).normalize();
     this.compass?.update(sunDir, this.coastConfig.solarDay ?? DEFAULT_SOLAR_DAY);
     const sun = this.sunLight;
     const hemi = this.hemiLight;
@@ -776,6 +780,7 @@ export class SceneManager {
     const preset = TIME_OF_DAY_PRESETS['golden hour'];
     // 太阳方向来自预设，距离沿用阴影相机设计距离，保证阴影投射范围不变
     this.applySunDirection(preset.sunDir);
+    this.solarDir.copy(preset.sunDir).normalize();
     sun.color.setHex(preset.sunColor);
     sun.intensity = preset.sunIntensity;
     fill.position.set(-35, 24.5, -28);
@@ -972,7 +977,7 @@ export class SceneManager {
 
   /**
    * 默认编辑器（无 CoastEnvironment）下的 Pascal 水体折射 Pass：
-   * 先隐藏水面、保留瓷砖池底 / 池壁与地形水底渲染到离屏 RT，再把颜色 + 深度交给池水材质。
+   * 先隐藏水面、保留湖底 / 岸坡与地形水底渲染到离屏 RT，再把颜色 + 深度交给池水材质。
    */
   private renderWaterRefraction(
     renderer: THREE.WebGLRenderer,
@@ -1021,8 +1026,28 @@ export class SceneManager {
     );
   }
 
-  /** 按当前视图模式渲染一帧：3D 全屏 / 2D 全屏 / 分屏（左 3D 透视 + 右 2D 俯视） */
+  /** 相机进入人工湖 / 天然湖水面以下时，套一层轻水下青蓝雾并通知海岸后期调整云的前后层次 */
   private renderFrame(): void {
+    const scene = this.scene;
+    const camera = this.camera;
+    const lakeUnder =
+      scene && camera
+        ? lakeUnderwaterAt(camera.position.x, camera.position.y, camera.position.z, useWaterStore.getState())
+        : null;
+    const underwater = lakeUnder !== null;
+    const savedFog = scene?.fog ?? null;
+    if (underwater && scene) scene.fog = this.poolUnderwaterFog;
+    try {
+      this.renderFrameInner(lakeUnder);
+    } finally {
+      if (underwater && scene) scene.fog = savedFog;
+    }
+  }
+
+  private readonly poolUnderwaterFog = new THREE.FogExp2(0x1e7b96, 0.045);
+
+  /** 按当前视图模式渲染一帧：3D 全屏 / 2D 全屏 / 分屏（左 3D 透视 + 右 2D 俯视） */
+  private renderFrameInner(lakeUnder: { surfaceY: number } | null = null): void {
     const renderer = this.renderer;
     const scene = this.scene;
     const camera = this.camera;
@@ -1047,10 +1072,10 @@ export class SceneManager {
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       if (this.coast !== null) {
-        // 海岸环境层（含海面或仅环境层）：HDR 主场景 → 体积云 → 云后雨雪 → 泛光 / ACES
-        // 积雪 / 湿滑随主场景渲染；雨雪粒子在云合成后单独绘制以免被体积云覆盖
+        // 海岸环境层（含海面或仅环境层）：HDR 主场景 → 体积云 → 水下吸收 → 云后雨雪 → 泛光 / ACES
+        // 人工湖 / 天然湖水下时传入水面标高，让云始终被水体遮挡在后面
         this.coast.setViewport3d(true);
-        this.coast.render(renderer, scene, camera, this.weather ?? undefined);
+        this.coast.render(renderer, scene, camera, this.weather ?? undefined, lakeUnder);
         return;
       }
       this.renderWaterRefraction(renderer, scene, camera, w, h);
@@ -1094,11 +1119,12 @@ export class SceneManager {
     for (const cb of [...this.frameCallbacks.values()]) cb(dt);
     if (orbit.enabled) orbit.update();
     this.syncSunShadowTransform();
-    // Pascal 池塘 / 泳池：推进水面波纹、锦鲤游动与泳池 GPU 高度场模拟
-    if (useWaterStore.getState().ponds.length > 0 || useWaterStore.getState().pools.length > 0) {
-      setPondSunDirection(this.sunDir);
-      useWaterStore.getState().tick(dt);
-      if (useWaterStore.getState().pools.length > 0) poolWaveSimulation.update(renderer, dt);
+    // Pascal 天然湖 / 人工湖 / 河流：推进水面波纹、锦鲤游动、河流击石飞溅与人工湖 GPU 高度场模拟
+    const waterState = useWaterStore.getState();
+    if (waterState.ponds.length > 0 || waterState.pools.length > 0 || waterState.rivers.length > 0) {
+      setPascalWaterLighting(this.solarDir);
+      waterState.tick(dt);
+      if (waterState.pools.length > 0) poolWaveSimulation.update(renderer, dt);
     }
     // 海岸环境：相机最终位姿确定后推进海面 / 天空 / 粒子并判断是否入水，再渲染
     if (this.coast !== null) this.coast.update(dt, camera);

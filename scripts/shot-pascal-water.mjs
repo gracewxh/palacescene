@@ -1,5 +1,5 @@
 /**
- * 目视验收：在真实 WebGL 浏览器中放置 Pascal 泳池，切换瓷砖与水预设并截图。
+ * 目视验收：在真实 WebGL 浏览器中放置 Pascal 人工湖，切换湖底卵石与水预设并截图。
  * 用法：先启动 dev server（端口 5188），再 node scripts/shot-pascal-water.mjs
  */
 import { chromium } from 'playwright';
@@ -36,7 +36,7 @@ await page.mouse.click(px, py);
 
 const inspector = page.locator('[data-editor="pascal-pool"]');
 await inspector.waitFor({ state: 'visible' });
-await inspector.locator('select[aria-label="池衬瓷砖"]').selectOption('blue-mosaic');
+await inspector.locator('select[aria-label="湖底卵石"]').selectOption('blue-mosaic');
 // 放大视角以便观察瓷砖 / 透明水面 / 焦散
 await page.mouse.move(px, py);
 for (let i = 0; i < 8; i += 1) await page.mouse.wheel(0, -180);
@@ -44,7 +44,7 @@ await page.waitForTimeout(700);
 await page.screenshot({ path: OUT });
 console.log('saved:', OUT);
 
-// 池塘：在同一页面下部下压盆地并按盆地蓄水
+// 天然湖：在同一页面下部下压盆地并按盆地蓄水
 await page.locator('[data-panel="terrain"] [data-tmode="lower"]').count();
 await page.reload();
 await page.locator('canvas').first().waitFor({ state: 'visible' });

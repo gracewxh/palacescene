@@ -1,6 +1,6 @@
 /**
- * Pascal 泳池工具：点击地面放置真实瓷砖池底 / 池壁泳池，自动选中供右侧检查器调参；
- * 点击已建泳池的池衬 / 池沿则选中。
+ * Pascal 人工湖工具：点击地面放置人工湖（鹅卵石湖底 + 青草岸坡），自动选中供右侧检查器调参；
+ * 点击已建湖底 / 岸坡则选中。
  */
 import type * as THREE from 'three';
 import { BaseTool } from './BaseTool';
@@ -14,7 +14,7 @@ export class PoolTool extends BaseTool {
   readonly id = 'pool' as const;
   protected readonly cursor = 'crosshair';
   protected readonly hintText =
-    'Pascal 泳池：点击地面放置瓷砖泳池 · 点击池底 / 池壁可选中并在右侧检查器调预设与瓷砖 · ESC 回到选择工具';
+    'Pascal 人工湖：点击地面放置人工湖（鹅卵石湖底 + 青草岸坡）· 点击湖底可选中并在右侧检查器调参 · ESC 回到选择工具';
 
   onPointerDown(event: ToolPointerEvent): void {
     if (event.button !== undefined && event.button !== 0) return;
@@ -30,8 +30,8 @@ export class PoolTool extends BaseTool {
       return;
     }
     store.addPool(p.x, p.z);
-    pushHistory('创建 Pascal 泳池');
-    useUiStore.getState().showToast('已创建瓷砖泳池，可在右侧检查器切换水预设与池衬瓷砖');
+    pushHistory('创建 Pascal 人工湖');
+    useUiStore.getState().showToast('已创建人工湖，可在右侧检查器切换水预设与湖底卵石');
   }
 
   onPointerMove(_event: ToolPointerEvent): void {
