@@ -27,7 +27,12 @@ import {
   buildingOpeningTargets,
   isOpenBuildingOpeningObject,
 } from '../building/buildingOpenings';
-import { poolSurfaceAt, useWaterStore, type PoolWalkSurface } from '../pascalWater/waterStore';
+import {
+  poolSurfaceAt,
+  riverUnderwaterAt,
+  useWaterStore,
+  type PoolWalkSurface,
+} from '../pascalWater/waterStore';
 
 export { EYE_H, pointInPolygon };
 /** 允许直接迈上去的最大高差（米）：比一级台阶略高、远小于层高 */
@@ -445,8 +450,11 @@ export function walkEyeHeightAt(
   poolSurfaces: Readonly<Record<string, PoolWalkSurface>>,
 ): number {
   const pool = poolSurfaceAt(x, z, poolSurfaces);
-  if (!pool) return EYE_H;
-  const depth = pool.surfaceY - groundY;
+  const surfaceY = pool
+    ? pool.surfaceY
+    : riverUnderwaterAt(x, groundY + 0.01, z, useWaterStore.getState())?.surfaceY ?? null;
+  if (surfaceY === null) return EYE_H;
+  const depth = surfaceY - groundY;
   if (depth <= 0.12) return EYE_H;
   const swimEye = Math.max(0.5, Math.min(EYE_H, depth - 0.28));
   const t = Math.min(1, Math.max(0, (depth - 0.12) / 0.43));

@@ -91,45 +91,60 @@ export interface PascalPool {
   waterMode: 'base' | 'calm' | 'storm';
   /** 覆盖 Pascal 预设的单项参数（检查器实时调参） */
   waterOverrides?: Partial<Record<string, number | string>>;
+  /** 产生方式：sculpt = 用户雕刻真实湖盆 + 湿地岸带；parameterized = 旧版池形开挖（缺省） */
+  origin?: 'sculpt' | 'parameterized';
+  /** 雕刻掩码（base64 编码的 Uint8Array，长度 TERRAIN_COLS²，0..255） */
+  sculptMaskB64?: string;
+  /** 完成雕刻时按周边地形计算的自动水位（米） */
+  autoWaterLevel?: number;
+  /** 水位相对自动水位的微调（米） */
+  waterLevelOffset?: number;
   name?: string;
 }
 
-/** 存档 / 编辑器中的河流节点（沿用天然湖分级水面 + 台阶跌水 + 击石） */
+/**
+ * 存档 / 编辑器中的程序化辫状河节点。
+ *
+ * 单一高度函数驱动地形雕刻、精细河床网格、水面深度着色、砾石坝与植被摆放：
+ * 浅槽 + 顺流拉长的侵蚀加权 fBm 噪声越过水位，自然形成分汊与心滩。
+ */
 export interface PascalRiver {
   id: string;
   /** 中心线世界 XZ 控制点（起点为上游，终点为下游；至少 2 点） */
   centerline: readonly Point2[];
-  /** 河道水面宽度（米） */
+  /** 河道基准宽度（米） */
   width: number;
-  /** 河床深度（米，自岸顶向下） */
+  /** 河槽基准深度（米，自水面向下） */
   depth: number;
   /** 沿上游到下游的总落差（米） */
   drop: number;
-  /** 跌水级数（1..5，每级一段水平水面 + 一处跌坎） */
-  steps: number;
-  /** 跌坎岩石密度（0..1） */
+  /** 砾石坝噪声幅度倍率（0..2；约 1 时噪声峰顶越过水位形成分汊） */
+  bedAmplitude: number;
+  /** 河道蜿蜒强度（0..1） */
+  meander: number;
+  /** 沙坝顺流拉长比（各向异性频率比，2..10） */
+  barStretch: number;
+  /** 河床漂石 / 卵石密度（0..1） */
   rockDensity: number;
-  /** 落水击石水花强度（0..1.5） */
+  /** 岸边泡沫与急流白浪强度（0..1.5） */
   splashStrength: number;
   /** 与天然湖共用的四档水质 */
   quality: WaterQuality;
   /** 水色浓度（越小越通透，缺省 0.42） */
   waterCover?: number;
-  /** 河岸曲率强度（0..1；0 = 严格沿拖拽线，越大越蜿蜒，缺省 0.45） */
-  curvature?: number;
-  /** 河宽随机起伏幅度（0..1；由 randomSeed 确定性生成，缺省 0.3） */
-  widthVariation?: number;
-  /** 河岸曲率与河宽共用的随机种子（整数，缺省由中心线推导） */
+  /** 河岸曲率与沙坝噪声共用的随机种子（整数，缺省由中心线推导） */
   randomSeed?: number;
   /** 水流速度倍率（0.2..2.5，缺省 1） */
   flowSpeed?: number;
-  /** 水面靠岸透明渐隐宽度（米，0..1.4，0 为硬边，缺省 0.62） */
-  bankFadeWidth?: number;
-  /** 水陆交界湿润过渡带宽度（米，0.2..2.8，缺省 1.35） */
-  wetBankWidth?: number;
-  /** 使用事先挖好的河床：不自动雕刻地形，只把流动水注入已有河槽 */
-  useExistingBed?: boolean;
-  /** 注入模式下水面相对已挖槽底拟合线的抬高（米，-0.3..2.5，缺省 0.35） */
+  /** 水流方向（角度 0..360，0° 为原版顺 -X 流向，缺省 0） */
+  flowDirection?: number;
+  /** 产生方式：route = 画线 + 原版高度场；sculpt = 用户雕刻地形 + 卵石与河水（缺省 route） */
+  origin?: 'route' | 'sculpt';
+  /** 雕刻掩码（base64 编码的 Uint8Array，长度 TERRAIN_COLS²，0..255） */
+  sculptMaskB64?: string;
+  /** 完成雕刻时按周边地形计算的自动水位（米） */
+  autoWaterLevel?: number;
+  /** 水位相对自动水位的微调（米） */
   waterLevelOffset?: number;
   name?: string;
 }

@@ -14,22 +14,17 @@ import {
 } from '../builders/terrainBuilder';
 import {
   analyzePondBasin,
-  buildRiverBankMask,
   applyPoolExcavation,
-  applyRiverExcavation,
   buildPascalPond,
   buildPascalPool,
-  buildPascalRiver,
   buildPondSurface,
-  clearRiverSystems,
   nextPondLevel,
   pondShoreFadeDistance,
-  randomRiverSeed,
-  setRiverBankUniforms,
   setUnderwaterTransparency,
   terrainFieldFromHeights,
   tickPascalWater,
 } from './index';
+import { buildSculptPool } from './sculptPoolBuilder.js';
 import type { PondBedStyle } from './pondBed';
 import type { Point2 } from './types';
 import type { PascalPool, PascalPond, PascalRiver, PondBasin, PondSurface } from './types';
@@ -79,7 +74,18 @@ interface WaterState {
   setPondOptions: (patch: Partial<PondOptions>) => void;
   addPond: (seed: [number, number], options?: Partial<PascalPond>) => string | null;
   addPool: (x: number, z: number, options?: Partial<PascalPool>) => string;
+  addSculptPool: (opts: {
+    sculptMaskB64: string;
+    autoWaterLevel: number;
+    waterLevelOffset?: number;
+  }) => string | null;
   addRiver: (centerline: readonly Point2[], options?: Partial<PascalRiver>) => string | null;
+  addSculptRiver: (opts: {
+    sculptMaskB64: string;
+    autoWaterLevel: number;
+    waterLevelOffset?: number;
+    flowSpeed?: number;
+  }) => string | null;
   updatePond: (id: string, patch: Partial<PascalPond>) => void;
   updatePool: (id: string, patch: Partial<PascalPool>) => void;
   updateRiver: (id: string, patch: Partial<PascalRiver>) => void;
@@ -119,6 +125,47 @@ function disposeGroup(group: THREE.Object3D): void {
   for (const mat of materials) mat.dispose();
 }
 
+const SCULPT_CELLS = 129 * 129;
+const TERRAIN_SPACING = 200 / 128;
+
+function decodeSculptMask(b64: string | undefined): Uint8Array {
+  const out = new Uint8Array(SCULPT_CELLS);
+  if (!b64) return out;
+  try {
+    const bin = atob(b64);
+    for (let i = 0; i < Math.min(bin.length, SCULPT_CELLS); i += 1) out[i] = bin.charCodeAt(i);
+  } catch { /* 忽略损坏掩码 */ }
+  return out;
+}
+
+/** 雕刻湖盆的漫游边界与池底最低高程（来自真实地形与掩码） */
+function sculptPoolWalkSurface(
+  mask: Uint8Array,
+  heights: ArrayLike<number>,
+  surfaceY: number,
+): PoolWalkSurface {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  let bottomY = surfaceY;
+  for (let iz = 0; iz < 129; iz += 1) {
+    const z = -100 + iz * TERRAIN_SPACING;
+    for (let ix = 0; ix < 129; ix += 1) {
+      if (mask[iz * 129 + ix]! <= 2) continue;
+      const x = -100 + ix * TERRAIN_SPACING;
+      minX = Math.min(minX, x - TERRAIN_SPACING);
+      maxX = Math.max(maxX, x + TERRAIN_SPACING);
+      minZ = Math.min(minZ, z - TERRAIN_SPACING);
+      maxZ = Math.max(maxZ, z + TERRAIN_SPACING);
+      bottomY = Math.min(bottomY, heights[iz * 129 + ix] ?? 0);
+    }
+  }
+  if (!Number.isFinite(minX)) return { outline: [], surfaceY, bottomY };
+  return {
+    outline: [[minX, minZ], [maxX, minZ], [maxX, maxZ], [minX, maxZ]],
+    surfaceY,
+    bottomY,
+  };
+}
+
 export const useWaterStore = create<WaterState>((set, get) => {
   /** 把阶梯河谷雕刻结果写回地形几何，并按新坡度刷新草 / 岩顶点色 */
   const applyTerrainDisplay = (display: Float32Array | null): void => {
@@ -150,26 +197,22 @@ export const useWaterStore = create<WaterState>((set, get) => {
         ? poolTransparency
         : state.pondOptions.underwaterTransparency ?? 0.56,
     );
+    const paramPools = state.pools.filter((p) => p.origin !== 'sculpt');
     const base = state.baseTerrainHeights ?? state.terrainHeights;
-    // 仅自动挖河的河流参与地形雕刻；「使用已有河床」的河流保留用户挖好的地形，只注入流动水
-    const autoRivers = state.rivers.filter((r) => !r.useExistingBed);
-    const riverCarved = base ? applyRiverExcavation(base, autoRivers) : null;
-    const display = riverCarved ? applyPoolExcavation(riverCarved, state.pools) : null;
+    const display = base ? applyPoolExcavation(base, paramPools) : null;
     if (display) {
       set({ terrainHeights: display });
       applyTerrainDisplay(display);
     }
     if (!root) {
-      clearRiverSystems();
       if (Object.keys(state.objects).length > 0) set({ objects: {}, basins: {}, surfaces: {} });
       return;
     }
-    // 清空旧组与河流粒子 ticker
+    // 清空旧水体组
     for (const child of [...root.children]) {
       root.remove(child);
       disposeGroup(child);
     }
-    clearRiverSystems();
     const field = display ? terrainFieldFromHeights(display) : null;
     for (const pond of state.ponds) {
       if (!field) continue;
@@ -181,9 +224,22 @@ export const useWaterStore = create<WaterState>((set, get) => {
       nextSurfaces[pond.id] = built.surface;
     }
     for (const pool of state.pools) {
-      // 与 applyPoolExcavation 同基准：池口高程取未挖该池前的地面（含河流河谷）
-      const groundY = riverCarved ? heightAt(pool.x, pool.z, riverCarved) : 0;
-      const built = buildPascalPool(pool, groundY, riverCarved ?? undefined);
+      if (pool.origin === 'sculpt') {
+        const surfaceY = (pool.autoWaterLevel ?? 0) + (pool.waterLevelOffset ?? 0);
+        const mask = decodeSculptMask(pool.sculptMaskB64);
+        const built = buildSculptPool({
+          pool,
+          heights: display ?? new Float32Array(0),
+          mask,
+          waterLevel: surfaceY,
+        });
+        root.add(built.group);
+        nextObjects[pool.id] = built.group;
+        nextPoolSurfaces[pool.id] = sculptPoolWalkSurface(mask, display ?? [], surfaceY);
+        continue;
+      }
+      const groundY = base ? heightAt(pool.x, pool.z, base) : 0;
+      const built = buildPascalPool(pool, groundY, base ?? undefined);
       root.add(built.group);
       nextObjects[pool.id] = built.group;
       nextPoolSurfaces[pool.id] = {
@@ -192,31 +248,19 @@ export const useWaterStore = create<WaterState>((set, get) => {
         bottomY: groundY - pool.depth,
       };
     }
-    if (field) {
-      for (const river of state.rivers) {
-        const built = buildPascalRiver(river, field);
-        if (!built) continue;
-        root.add(built.group);
-        nextObjects[river.id] = built.group;
-      }
-      const activeRiver = state.selected?.kind === 'river'
-        ? state.rivers.find((r) => r.id === state.selected?.id)
-        : state.rivers[0];
-      setRiverBankUniforms(activeRiver);
-    }
     set({
       objects: nextObjects,
       basins: nextBasins,
       surfaces: nextSurfaces,
       poolSurfaces: nextPoolSurfaces,
     });
-    syncTerrainExcavation(state);
+    syncTerrainExcavation();
   };
 
   /** 河流与人工湖都已是真实雕刻的地形河谷 / 湖盆，不再需要 discard 裁剪 */
-  const syncTerrainExcavation = (state: WaterState): void => {
+  const syncTerrainExcavation = (): void => {
     setTerrainPoolCutouts([]);
-    setTerrainRiverBankMask(buildRiverBankMask(state.rivers));
+    setTerrainRiverBankMask(new Uint8Array(0));
   };
 
   return {
@@ -255,7 +299,6 @@ export const useWaterStore = create<WaterState>((set, get) => {
           disposeGroup(child);
         }
       }
-      clearRiverSystems();
       set({
         attachedScene: null,
         terrainHeights: null,
@@ -332,23 +375,74 @@ export const useWaterStore = create<WaterState>((set, get) => {
       const river: PascalRiver = {
         id: `river-${state.seq++}`,
         centerline: centerline.map(([x, z]) => [x, z] as Point2),
-        width: options?.width ?? 4.2,
-        depth: options?.depth ?? 1.4,
-        drop: options?.drop ?? 2.2,
-        steps: options?.steps ?? 2,
-        rockDensity: options?.rockDensity ?? 0.65,
+        width: options?.width ?? 12,
+        depth: options?.depth ?? 1.5,
+        drop: options?.drop ?? 0.8,
+        bedAmplitude: options?.bedAmplitude ?? 1.3,
+        meander: options?.meander ?? 0.55,
+        barStretch: options?.barStretch ?? 5,
+        rockDensity: options?.rockDensity ?? 0.55,
         splashStrength: options?.splashStrength ?? 0.85,
         quality: options?.quality ?? 'clear',
         waterCover: options?.waterCover ?? 0.42,
-        curvature: options?.curvature ?? 0.55,
-        widthVariation: options?.widthVariation ?? 0.4,
-        randomSeed: options?.randomSeed ?? randomRiverSeed(),
+        randomSeed: options?.randomSeed ?? Math.floor(Math.random() * 999999),
         flowSpeed: options?.flowSpeed ?? 1,
         name: options?.name,
       };
       set({ rivers: [...state.rivers, river], selected: { kind: 'river', id: river.id } });
       rebuildAll();
       return river.id;
+    },
+    addSculptRiver: (opts) => {
+      const state = get();
+      if (!state.terrainHeights) return null;
+      // 雕刻河流不含任何程序高度场参数：地形完全来自用户雕刻，水位与卵石范围来自雕刻掩码
+      const river: PascalRiver = {
+        id: `river-${state.seq++}`,
+        centerline: [],
+        width: 0,
+        depth: 0,
+        drop: 0,
+        bedAmplitude: 0,
+        meander: 0,
+        barStretch: 5,
+        rockDensity: 0,
+        splashStrength: 0,
+        quality: 'clear',
+        flowSpeed: opts.flowSpeed ?? 1,
+        origin: 'sculpt',
+        sculptMaskB64: opts.sculptMaskB64,
+        autoWaterLevel: opts.autoWaterLevel,
+        waterLevelOffset: opts.waterLevelOffset ?? 0,
+      };
+      set({ rivers: [...state.rivers, river], selected: { kind: 'river', id: river.id } });
+      rebuildAll();
+      return river.id;
+    },
+    addSculptPool: (opts) => {
+      const state = get();
+      if (!state.terrainHeights) return null;
+      // 雕刻人工湖不含任何参数化池形 / 随机数高度场：地形完全来自用户雕刻
+      const pool: PascalPool = {
+        id: `pool-${state.seq++}`,
+        x: 0,
+        z: 0,
+        rx: 0,
+        rz: 0,
+        depth: 0,
+        waterLevel: 0,
+        shape: 'circle',
+        interiorFinish: 'light-mosaic',
+        waterPreset: 'crystal-clear',
+        waterMode: 'base',
+        origin: 'sculpt',
+        sculptMaskB64: opts.sculptMaskB64,
+        autoWaterLevel: opts.autoWaterLevel,
+        waterLevelOffset: opts.waterLevelOffset ?? 0,
+      };
+      set({ pools: [...state.pools, pool], selected: { kind: 'pool', id: pool.id } });
+      rebuildAll();
+      return pool.id;
     },
     updatePond: (id, patch) => {
       set({ ponds: get().ponds.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
@@ -402,7 +496,7 @@ export const useWaterStore = create<WaterState>((set, get) => {
 
 /** 在基础地形高度图上叠加全部人工湖真实下沉坑（供外部 / 测试复用同一口径） */
 export function terrainHeightsWithPools(heights: Float32Array): Float32Array {
-  return applyPoolExcavation(heights, useWaterStore.getState().pools);
+  return applyPoolExcavation(heights, useWaterStore.getState().pools.filter((p) => p.origin !== 'sculpt'));
 }
 
 /** 点落在某座人工湖轮廓内时返回其水面 / 池底高程，否则 null */
@@ -429,10 +523,45 @@ export function poolSurfaceAt(
   return null;
 }
 
-/** 相机 / 漫游点落在人工湖或天然湖水面以下时的水下信息 */
+/** 相机 / 漫游点落在人工湖、天然湖或冰川河水面以下时的水下信息 */
 export interface LakeUnderwaterState {
-  kind: 'pool' | 'pond';
+  kind: 'pool' | 'pond' | 'river';
   surfaceY: number;
+}
+
+/** 雕刻河流水下表面与河床高程（供漫游眼高与水下判定复用） */
+export interface RiverUnderwaterState {
+  surfaceY: number;
+  groundY: number;
+}
+
+/** 判断点是否位于雕刻河流水面以下（按雕刻掩码与真实地形高度判定） */
+export function riverUnderwaterAt(
+  x: number,
+  y: number,
+  z: number,
+  state: Partial<Pick<WaterState, 'rivers' | 'terrainHeights'>> = useWaterStore.getState(),
+): RiverUnderwaterState | null {
+  const heights = state.terrainHeights;
+  const cells = 129 * 129;
+  if (!heights || heights.length < cells) return null;
+  for (const river of state.rivers ?? []) {
+    if (river.origin !== 'sculpt' || !river.sculptMaskB64) continue;
+    const surfaceY = (river.autoWaterLevel ?? 0) + (river.waterLevelOffset ?? 0);
+    if (y >= surfaceY - 0.05) continue;
+    let bin: string;
+    try { bin = atob(river.sculptMaskB64); } catch { continue; }
+    if (bin.length < cells) continue;
+    const spacing = 200 / 128;
+    const ix = Math.round((x + 100) / spacing);
+    const iz = Math.round((z + 100) / spacing);
+    if (ix < 0 || ix >= 129 || iz < 0 || iz >= 129) continue;
+    if (bin.charCodeAt(iz * 129 + ix) <= 2) continue;
+    const groundY = heightAt(x, z, heights);
+    if (groundY >= surfaceY - 0.05 || y < groundY - 0.05) continue;
+    return { surfaceY, groundY };
+  }
+  return null;
 }
 
 /** 判断点是否位于任一天然湖水面的三角形内（positions 为非索引三角形 xyz） */
@@ -459,18 +588,36 @@ export function lakeUnderwaterAt(
   x: number,
   y: number,
   z: number,
-  state: Pick<WaterState, 'poolSurfaces' | 'surfaces'> = useWaterStore.getState(),
+  state: Partial<Pick<WaterState, 'pools' | 'poolSurfaces' | 'surfaces' | 'rivers' | 'terrainHeights'>> = useWaterStore.getState(),
 ): LakeUnderwaterState | null {
-  const pool = poolSurfaceAt(x, z, state.poolSurfaces);
+  // 雕刻人工湖按掩码与真实地形判定，避免 AABB 边缘误判入水
+  if (state.terrainHeights) {
+    for (const pool of state.pools ?? []) {
+      if (pool.origin !== 'sculpt' || !pool.sculptMaskB64) continue;
+      const surfaceY = (pool.autoWaterLevel ?? 0) + (pool.waterLevelOffset ?? 0);
+      if (y >= surfaceY - 0.05) continue;
+      const mask = decodeSculptMask(pool.sculptMaskB64);
+      const ix = Math.round((x + 100) / TERRAIN_SPACING);
+      const iz = Math.round((z + 100) / TERRAIN_SPACING);
+      if (ix < 0 || ix >= 129 || iz < 0 || iz >= 129) continue;
+      if (mask[iz * 129 + ix]! <= 2) continue;
+      const groundY = heightAt(x, z, state.terrainHeights);
+      if (groundY >= surfaceY - 0.05 || y < groundY - 0.05) continue;
+      return { kind: 'pool', surfaceY };
+    }
+  }
+  const pool = poolSurfaceAt(x, z, state.poolSurfaces ?? {});
   if (pool !== null && y < pool.surfaceY - 0.05) {
     return { kind: 'pool', surfaceY: pool.surfaceY };
   }
-  for (const surface of Object.values(state.surfaces)) {
+  for (const surface of Object.values(state.surfaces ?? {})) {
     if (surface.level === null || y >= surface.level - 0.05) continue;
     if (insidePondWater(x, z, surface.positions)) {
       return { kind: 'pond', surfaceY: surface.level };
     }
   }
+  const river = riverUnderwaterAt(x, y, z, state);
+  if (river !== null) return { kind: 'river', surfaceY: river.surfaceY };
   return null;
 }
 

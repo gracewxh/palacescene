@@ -5,6 +5,12 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import * as THREE from 'three';
 import {
+  LAKE_OCEAN_PARAM_SPECS,
+  lakeOceanPresetOverrides,
+  mapLakeOceanToPool,
+  resolveLakeOceanParams,
+} from './oceanLakeParams';
+import {
   POND_LEVEL_STEP,
   POND_WATER_APPEARANCE,
   POOL_FINISH_SETTINGS,
@@ -505,5 +511,40 @@ describe('水下斯涅尔窗与海洋同源细节', () => {
     expect(poolSharedUniforms.uDetailStrength.value).toBeCloseTo(0.22, 5);
     expect(poolSharedUniforms.uWindDir.value.distanceTo(wind)).toBeLessThan(1e-6);
     expect(poolSharedUniforms.uCloudCover.value).toBeCloseTo(0.35, 5);
+  });
+
+  it('雕刻湖泊复用海洋参数定义与海洋色板，并映射到湖泊水面材质', () => {
+    expect(LAKE_OCEAN_PARAM_SPECS.map((s) => s.id)).toEqual([
+      'uShallowColor', 'uDeepColor', 'uFoamColor', 'uClarity', 'uDepthFalloff', 'uSSSStrength',
+      'uRefractStrength', 'uSSRStrength', 'uSunGlitter', 'uRoughness', 'uDetailStrength',
+      'uDetailScale', 'uFoamCoverage', 'uFoamOpacity', 'uShoreFoamWidth',
+    ]);
+    const defaults = resolveLakeOceanParams();
+    expect(defaults['uShallowColor']).toBe('#65c5c4');
+    expect(defaults['uDeepColor']).toBe('#053248');
+    expect(defaults['uFoamColor']).toBe('#f9fdff');
+
+    const mapped = mapLakeOceanToPool();
+    expect(mapped.pascalOverrides.shallowWaterColor).toBe('#65c5c4');
+    expect(mapped.pascalOverrides.deepWaterColor).toBe('#053248');
+    expect(mapped.pascalOverrides.intersectionColor).toBe('#f9fdff');
+    expect(mapped.lakeUniforms.uLakeDepthFalloff).toBeCloseTo(0.16, 5);
+    expect(mapped.lakeUniforms.uLakeFoamOpacity).toBeCloseTo(0.95, 5);
+
+    const golden = lakeOceanPresetOverrides('Golden Hour');
+    expect(golden['uShallowColor']).toBe('#3f9f9a');
+    expect(golden['uDeepColor']).toBe('#08283b');
+    expect(golden['uFoamColor']).toBe('#fff1df');
+    expect(golden['uSunGlitter']).toBe(0.55);
+    expect(golden['sunElevation']).toBeUndefined();
+    const goldenMapped = mapLakeOceanToPool(golden);
+    expect(goldenMapped.pascalOverrides.shallowWaterColor).toBe('#3f9f9a');
+    expect(goldenMapped.pascalOverrides.specularStrength).toBeGreaterThan(
+      mapped.pascalOverrides.specularStrength as number,
+    );
+
+    const custom = mapLakeOceanToPool({ uShallowColor: '#112233', uDepthFalloff: 0.3 });
+    expect(custom.pascalOverrides.shallowWaterColor).toBe('#112233');
+    expect(custom.lakeUniforms.uLakeDepthFalloff).toBeCloseTo(0.3, 5);
   });
 });

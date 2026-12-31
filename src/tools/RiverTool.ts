@@ -1,18 +1,31 @@
 /**
- * Pascal 河流工具（RiverTool）：
- * 按住左键在地形上拖出中心线，松开按纵坡阶梯开挖河床、生成分级水面与落水击石；
- * 单击已有河流则选中，右侧检查器可调河宽 / 河深 / 落差 / 跌水级数 / 岩石 / 水花。
+ * 程序化辫状河工具（RiverTool）：
+ * 按住左键在地形上拖出走廊中心线，松开按单一高度函数雕刻浅槽、出露砾石坝与分汊水面；
+ * 单击已有河流则选中，右侧检查器可调河宽 / 河深 / 落差 / 砾石坝幅度 / 蜿蜒 / 沙坝拉长比。
  */
 import * as THREE from 'three';
 import { BaseTool } from './BaseTool';
 import type { ToolPointerEvent } from './types';
 import { raycastGroundPoint, raycasterFromEvent } from './raycast';
 import { useWaterStore } from '../pascalWater/waterStore';
-import { meanderCenterline, randomRiverSeed } from '../pascalWater/riverRoute';
 import { useEditorStore } from '../store/useEditorStore';
 import { useUiStore } from '../ui/uiStore';
 import { pushHistory } from '../history/historyStore';
+
 import type { Point2 } from '../pascalWater/types';
+const randomRiverSeed = (): number => Math.floor(Math.random() * 999999);
+const resampleCenterline = (pts: readonly (readonly [number, number])[], step: number): [number, number][] => {
+  const out: [number, number][] = [];
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const [ax, az] = pts[i]!;
+    const [bx, bz] = pts[i + 1]!;
+    const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / step));
+    for (let k = 0; k < n; k += 1) out.push([ax + (bx - ax) * k / n, az + (bz - az) * k / n]);
+  }
+  const last = pts[pts.length - 1]!;
+  out.push([last[0], last[1]]);
+  return out;
+};
 
 const PREVIEW_COLOR = 0xf59e0b;
 
@@ -21,7 +34,7 @@ export class RiverTool extends BaseTool {
   override readonly grabsOrbit = true;
   protected readonly cursor = 'crosshair';
   protected readonly hintText =
-    'Pascal 河流：按住左键拖动画河道（起点为上游）· 自动生成高度差跌坎与落水击石 · 单击河道选中调参 · ESC 回到选择工具';
+    '冰川河谷原版河流：按住左键在地形上拖动画出河道（起点为上游）· 单击已有河流可选中 · 仅生成河流不含山体 · 右侧菜单调河宽 / 河深 / 砾石坝';
 
   private drawing = false;
   private points: Point2[] = [];
@@ -84,20 +97,26 @@ export class RiverTool extends BaseTool {
     }
     const id = useWaterStore.getState().addRiver(points, { randomSeed: this.seed });
     if (id) {
-      pushHistory('创建 Pascal 河流');
-      useUiStore.getState().showToast('已创建河流：右侧检查器可调河宽 / 落差 / 跌水级数 / 击石水花');
+      pushHistory('创建冰川河谷河流');
+      useUiStore.getState().showToast('已按原版冰川河谷方法在你画的位置建河：右侧菜单可调河宽 / 河深 / 砾石坝；光照与昼夜跟随原场景环境');
     }
   }
 
   private pickRiver(event: ToolPointerEvent): string | null {
-    const root = this.ctx?.scene.getObjectByName('pascal-water');
-    const raycaster = this.ctx ? raycasterFromEvent(this.ctx, event) : null;
-    if (!root || !raycaster) return null;
-    this.ctx?.scene.updateMatrixWorld(true);
-    const hits = raycaster.intersectObjects([root], true);
+    if (!this.ctx) return null;
+    // 冰川河谷河流挂在独立根组，需与旧水体根一起拾取
+    const roots: THREE.Object3D[] = [];
+    for (const name of ['pascal-water', 'glacial-river-root']) {
+      const root = this.ctx.scene.getObjectByName(name);
+      if (root) roots.push(root);
+    }
+    const raycaster = raycasterFromEvent(this.ctx, event);
+    if (roots.length === 0 || !raycaster) return null;
+    this.ctx.scene.updateMatrixWorld(true);
+    const hits = raycaster.intersectObjects(roots, true);
     for (const hit of hits) {
       let cur: THREE.Object3D | null = hit.object;
-      while (cur && cur !== root.parent) {
+      while (cur) {
         if (cur.userData['waterKind'] === 'river' && typeof cur.userData['waterId'] === 'string') {
           return cur.userData['waterId'] as string;
         }
@@ -110,11 +129,7 @@ export class RiverTool extends BaseTool {
   private updatePreview(): void {
     if (!this.ctx || this.points.length < 2) return;
     this.clearPreview();
-    const curved = meanderCenterline(this.points, {
-      curvature: 0.55,
-      width: 4.2,
-      seed: this.seed,
-    });
+    const curved = resampleCenterline(this.points, 0.8);
     const geo = new THREE.BufferGeometry().setFromPoints(
       curved.map(([x, z]) => new THREE.Vector3(x, 0.18, z)),
     );

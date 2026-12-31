@@ -11,6 +11,7 @@ import { useEditorStore } from '../store/useEditorStore';
 import { useSceneStore } from '../scene/sceneStore';
 import { heightsChanged, readTerrainHeights, sculptTerrain, snapshotHeights } from '../builders/terrainBuilder';
 import { useWaterStore } from '../pascalWater/waterStore';
+import { useRiverSculptStore } from '../river/sculptSession';
 import { pushHistory } from '../history/historyStore';
 
 export class TerrainTool extends BaseTool {
@@ -92,6 +93,8 @@ export class TerrainTool extends BaseTool {
           ? Float32Array.from(baseSnap, (v, i) => v + (displayAfter[i]! - snap[i]!))
           : displayAfter;
       useWaterStore.getState().setTerrainHeights(nextBase);
+      // 河流雕刻会话：按雕刻前后高度差刷新自动水位与卵石范围
+      useRiverSculptStore.getState().refresh();
       if (commit) pushHistory('雕刻地形');
     }
   }

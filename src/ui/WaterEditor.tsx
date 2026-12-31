@@ -2,6 +2,7 @@
  * Pascal 天然湖 / 人工湖检查器属性面板：
  * 展示 Pascal 原版全部主要可调参数，实时重建地形水面 / 湖底卵石与天然湖水草。
  */
+import { useEffect } from 'react';
 import styles from './Inspector.module.css';
 import { useWaterStore } from '../pascalWater/waterStore';
 import {
@@ -10,12 +11,19 @@ import {
   POOL_FINISH_LABELS,
   WATER_PRESET_LABELS,
   WATER_PRESET_SETTINGS,
-  defaultRiverSeed,
   poolBankWidth,
-  randomRiverSeed,
 } from '../pascalWater/index';
 import type { PoolFinish, PoolShape, WaterPreset, WaterQuality } from '../pascalWater/types';
 import { pushHistory, scheduleCommit } from '../history/historyStore';
+import { useRiverSculptStore } from '../river/sculptSession';
+import { useEditorStore } from '../store/useEditorStore';
+import { OCEAN_PARAM_GROUPS } from '../ocean/oceanParams';
+import {
+  LAKE_OCEAN_PARAM_SPECS,
+  LAKE_OCEAN_PRESET_NAMES,
+  lakeOceanPresetOverrides,
+  resolveLakeOceanParams,
+} from '../pascalWater/oceanLakeParams';
 
 const QUALITY_LABELS: Record<WaterQuality, string> = {
   pure: 'Pure',
@@ -71,6 +79,29 @@ function Range({
   );
 }
 
+function ColorPick({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+}): JSX.Element {
+  return (
+    <div className={styles.colorRow}>
+      <label title={label}>{label}</label>
+      <input
+        type="color"
+        aria-label={label}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      <span className={styles.val}>{value}</span>
+    </div>
+  );
+}
+
 export default function WaterEditor(): JSX.Element | null {
   const selected = useWaterStore((s) => s.selected);
   const ponds = useWaterStore((s) => s.ponds);
@@ -79,6 +110,78 @@ export default function WaterEditor(): JSX.Element | null {
   const basins = useWaterStore((s) => s.basins);
   const surfaces = useWaterStore((s) => s.surfaces);
   const pondOptions = useWaterStore((s) => s.pondOptions);
+  const sculpt = useRiverSculptStore();
+
+  // 续雕湖盆时暂时隐藏旧湿地与水面，避免遮挡地形；完成或取消后恢复
+  useEffect(() => {
+    const { active, kind, targetPoolId } = sculpt;
+    if (!active || kind !== 'pool' || !targetPoolId) return;
+    const objects = useWaterStore.getState().objects;
+    const prev = objects[targetPoolId];
+    if (prev) prev.visible = false;
+    return () => {
+      const current = useWaterStore.getState().objects[targetPoolId];
+      if (current) current.visible = true;
+    };
+  }, [sculpt.active, sculpt.kind, sculpt.targetPoolId]);
+
+  if (sculpt.active) {
+    const isPool = sculpt.kind === 'pool';
+    const targetId = isPool ? sculpt.targetPoolId : sculpt.targetRiverId;
+    const doneLabel = isPool ? '完成湖泊' : '完成河流';
+    return (
+      <div data-editor={isPool ? 'pool-sculpt' : 'river-sculpt'}>
+        <div className={styles.row}>
+          <span className={styles.tag}>
+            {isPool
+              ? (targetId ? '湿地湖泊 · 继续雕刻湖盆' : '湿地湖泊 · 湖泊雕刻')
+              : (targetId ? '冰川河谷 · 继续雕刻河床' : '冰川河谷 · 河流雕刻')}
+          </span>
+        </div>
+        <div className={styles.row}>
+          <span className={styles.valText}>
+            {isPool
+              ? (targetId
+                  ? '已继承上一次雕刻的湖盆、湿地掩码与水位；继续下压或抬升修改湖岸，点「完成湖泊」更新原有湖泊'
+                  : '已自动切到地形下压笔刷；按住左键雕出湖盆，点「完成湖泊」后在雕刻范围内铺湿地芦苇与湖水')
+              : (targetId
+                  ? '已继承上一次雕刻的河床、掩码与水位；继续下压或抬升修改河道，点「完成河流」更新原有河流'
+                  : '已自动切到地形下压笔刷；按住左键雕出河道，点「完成河流」后在雕刻范围内铺卵石与河水')}
+          </span>
+        </div>
+        <div className={styles.row}>
+          <label>自动水位</label>
+          <span className={styles.valText} data-testid={isPool ? 'pool-auto-level' : 'river-auto-level'}>
+            {sculpt.autoWaterLevel === null ? '待雕刻' : `${sculpt.autoWaterLevel.toFixed(2)} m`}
+          </span>
+        </div>
+        <Range
+          label="水位微调"
+          value={sculpt.waterLevelOffset}
+          min={-3}
+          max={3}
+          step={0.1}
+          onChange={(v) => sculpt.setWaterLevelOffset(v)}
+          onCommit={() => undefined}
+        />
+        <div className={styles.actions}>
+          <button
+            type="button"
+            aria-label={doneLabel}
+            onClick={() => {
+              const id = sculpt.finish();
+              if (id) {
+                pushHistory(isPool ? '完成雕刻湖泊' : '完成雕刻河流');
+                useEditorStore.getState().setTool('select');
+              }
+            }}
+          >{doneLabel}</button>
+          <button type="button" aria-label={isPool ? '取消湖泊雕刻' : '取消河流雕刻'} onClick={() => sculpt.cancel()}>取消</button>
+        </div>
+      </div>
+    );
+  }
+
   if (!selected) return null;
 
   if (selected.kind === 'river') {
@@ -91,83 +194,92 @@ export default function WaterEditor(): JSX.Element | null {
       if (immediate) commit(label);
       else scheduleCommit(label, 200);
     };
+    if (river.origin === 'sculpt') {
+      const auto = river.autoWaterLevel ?? 0;
+      return (
+        <div data-editor="pascal-river" data-water-id={river.id}>
+          <div className={styles.row}>
+            <span className={styles.tag}>冰川河谷 · 雕刻河流</span>
+            <span className={styles.valText}>{river.name ?? river.id}</span>
+          </div>
+          <div className={styles.row}>
+            <span className={styles.valText}>
+              卵石与河水来自你雕刻的真实地形，不含程序生成高度场；光照与昼夜跟随原场景环境
+            </span>
+          </div>
+          <div className={styles.row}>
+            <label>自动水位</label>
+            <span className={styles.valText} data-testid="river-auto-level">{auto.toFixed(2)} m</span>
+          </div>
+          <Range
+            label="水位微调"
+            value={river.waterLevelOffset ?? 0}
+            min={-3}
+            max={3}
+            step={0.1}
+            onChange={(v) => patch({ waterLevelOffset: v }, '河流水位微调')}
+            onCommit={() => commit('河流水位微调')}
+          />
+          <Range
+            label="水流速度"
+            value={river.flowSpeed ?? 1}
+            min={0.2}
+            max={2.5}
+            step={0.05}
+            onChange={(v) => patch({ flowSpeed: v }, '水流速度')}
+            onCommit={() => commit('水流速度')}
+          />
+          <Range
+            label="水流方向(°)"
+            value={river.flowDirection ?? 0}
+            min={0}
+            max={360}
+            step={5}
+            onChange={(v) => patch({ flowDirection: v }, '水流方向')}
+            onCommit={() => commit('水流方向')}
+          />
+          <div className={styles.actions}>
+            <button type="button" aria-label="继续雕刻河床" onClick={() => {
+              const ed = useEditorStore.getState();
+              ed.setToolOptions({ terrainMode: 'lower', terrainRadius: 6, terrainStrength: 0.35 });
+              ed.setTool('terrain');
+              useRiverSculptStore.getState().start(river.id);
+            }}>继续雕刻河床</button>
+            <button type="button" className={styles.danger} aria-label="删除河流" onClick={() => {
+              store.removeWater(river.id);
+              commit('删除冰川河谷河流');
+            }}>删除河流</button>
+          </div>
+        </div>
+      );
+    }
     return (
       <div data-editor="pascal-river" data-water-id={river.id}>
         <div className={styles.row}>
-          <span className={styles.tag}>Pascal 河流</span>
+          <span className={styles.tag}>冰川河谷 · 原版河流</span>
           <span className={styles.valText}>{river.name ?? river.id}</span>
         </div>
         <div className={styles.row}>
-          <label>水质</label>
-          <div className={styles.seg}>
-            {(Object.keys(QUALITY_LABELS) as WaterQuality[]).map((q) => (
-              <button
-                key={q}
-                type="button"
-                className={river.quality === q ? styles.segActive : undefined}
-                onClick={() => patch({ quality: q }, `河流水质 ${QUALITY_LABELS[q]}`, true)}
-              >
-                {QUALITY_LABELS[q]}
-              </button>
-            ))}
-          </div>
+          <span className={styles.valText}>仅生成河流，不含山体；在 Nature → 河流 拖动画线指定位置；光照与昼夜跟随原场景环境</span>
         </div>
-        <label className={styles.checkLabel}>
-          <input
-            type="checkbox"
-            className={styles.checkInput}
-            data-testid="river-use-existing-bed"
-            checked={Boolean(river.useExistingBed)}
-            onChange={(e) => patch({ useExistingBed: e.target.checked }, '切换河流河床来源', true)}
-          />
-          <span>使用事先挖好的河床（不自动雕刻地形，只放流动水）</span>
-        </label>
-        {river.useExistingBed && (
-          <Range label="水位抬高" value={river.waterLevelOffset ?? 0.35} min={-0.3} max={2.5} step={0.05} onChange={(v) => patch({ waterLevelOffset: v }, '河流水位抬高')} onCommit={() => commit('河流水位抬高')} />
-        )}
-        <Range label="河宽" value={river.width} min={1.5} max={20} step={0.1} onChange={(v) => patch({ width: v }, '河流宽度')} onCommit={() => commit('河流宽度')} />
-        {!river.useExistingBed && (
-          <>
-            <Range label="河深" value={river.depth} min={0.4} max={6} step={0.1} onChange={(v) => patch({ depth: v }, '河流深度')} onCommit={() => commit('河流深度')} />
-            <Range label="总落差" value={river.drop} min={0} max={12} step={0.1} onChange={(v) => patch({ drop: v }, '河流落差')} onCommit={() => commit('河流落差')} />
-            <Range label="跌水级数" value={river.steps} min={1} max={5} step={1} onChange={(v) => patch({ steps: Math.round(v) }, '跌水级数')} onCommit={() => commit('跌水级数')} />
-          </>
-        )}
-        <Range label="击石密度" value={river.rockDensity} min={0} max={1} step={0.05} onChange={(v) => patch({ rockDensity: v }, '击石密度')} onCommit={() => commit('击石密度')} />
-        <Range label="水花强度" value={river.splashStrength} min={0} max={1.5} step={0.05} onChange={(v) => patch({ splashStrength: v }, '击石水花')} onCommit={() => commit('击石水花')} />
-        <Range label="水色浓度" value={river.waterCover ?? 0.42} min={0.1} max={0.9} step={0.02} onChange={(v) => patch({ waterCover: v }, '河水水色浓度')} onCommit={() => commit('河水水色浓度')} />
-        {!river.useExistingBed && (
-          <>
-            <Range label="河岸曲率" value={river.curvature ?? 0.55} min={0} max={1} step={0.05} onChange={(v) => patch({ curvature: v }, '河岸曲率')} onCommit={() => commit('河岸曲率')} />
-            <Range label="河宽起伏" value={river.widthVariation ?? 0.4} min={0} max={1} step={0.05} onChange={(v) => patch({ widthVariation: v }, '河宽起伏')} onCommit={() => commit('河宽起伏')} />
-          </>
-        )}
+        <Range label="河宽" value={river.width} min={4} max={40} step={0.2} onChange={(v) => patch({ width: v }, '河流宽度')} onCommit={() => commit('河流宽度')} />
+        <Range label="河深" value={river.depth} min={0.5} max={4} step={0.1} onChange={(v) => patch({ depth: v }, '河流深度')} onCommit={() => commit('河流深度')} />
+        <Range label="砾石坝幅度" value={river.bedAmplitude} min={0} max={2} step={0.05} onChange={(v) => patch({ bedAmplitude: v }, '砾石坝幅度')} onCommit={() => commit('砾石坝幅度')} />
         <Range label="水流速度" value={river.flowSpeed ?? 1} min={0.2} max={2.5} step={0.05} onChange={(v) => patch({ flowSpeed: v }, '水流速度')} onCommit={() => commit('水流速度')} />
-        <Range label="岸边渐隐" value={river.bankFadeWidth ?? 0.62} min={0} max={1.4} step={0.05} onChange={(v) => patch({ bankFadeWidth: v }, '岸边渐隐宽度')} onCommit={() => commit('岸边渐隐宽度')} />
-        <Range label="湿岸带" value={river.wetBankWidth ?? 1.35} min={0.2} max={2.8} step={0.05} onChange={(v) => patch({ wetBankWidth: v }, '湿岸带宽度')} onCommit={() => commit('湿岸带宽度')} />
+        <Range label="水流方向(°)" value={river.flowDirection ?? 0} min={0} max={360} step={5} onChange={(v) => patch({ flowDirection: v }, '水流方向')} onCommit={() => commit('水流方向')} />
         <div className={styles.row}>
           <label>随机种子</label>
-          <span className={styles.valText} data-testid="river-random-seed">{river.randomSeed ?? defaultRiverSeed(river.centerline)}</span>
+          <span className={styles.valText} data-testid="river-random-seed">{river.randomSeed ?? 17}</span>
           <button
             type="button"
             aria-label="重新生成河岸随机数"
-            onClick={() => patch({ randomSeed: randomRiverSeed() }, '重新随机河岸与河宽', true)}
+            onClick={() => patch({ randomSeed: Math.floor(Math.random() * 999999) }, '重新随机砾石坝与河岸', true)}
           >换一个</button>
-        </div>
-        <div className={styles.row}>
-          <label>跌水</label>
-          <span className={styles.valText}>
-            {river.useExistingBed
-              ? '由已挖河床坡降自动判定'
-              : river.steps > 1 && river.drop > 0.05
-                ? `${river.steps - 1} 处 · 单级落差 ${(river.drop / (river.steps - 1)).toFixed(2)}m`
-                : '平缓河道'}
-          </span>
         </div>
         <div className={styles.actions}>
           <button type="button" className={styles.danger} aria-label="删除河流" onClick={() => {
             store.removeWater(river.id);
-            commit('删除 Pascal 河流');
+            commit('删除冰川河谷河流');
           }}>删除河流</button>
         </div>
       </div>
@@ -371,6 +483,104 @@ export default function WaterEditor(): JSX.Element | null {
   const patchWater = (key: string, val: number | string, label: string) => {
     patchPool({ waterOverrides: { ...(pool.waterOverrides ?? {}), [key]: val } }, label);
   };
+  if (pool.origin === 'sculpt') {
+    const auto = pool.autoWaterLevel ?? 0;
+    const ocean = resolveLakeOceanParams(pool.waterOverrides);
+    const activePreset = LAKE_OCEAN_PRESET_NAMES.find((name) => {
+      const preset = lakeOceanPresetOverrides(name);
+      return Object.entries(preset).every(([k, v]) => ocean[k] === v);
+    });
+    const lakeGroups = OCEAN_PARAM_GROUPS
+      .filter((g) => LAKE_OCEAN_PARAM_SPECS.some((s) => s.group === g.id))
+      .sort((a, b) => (a.id === 'color' ? -1 : b.id === 'color' ? 1 : 0));
+    const patchOcean = (key: string, val: number | string, label: string) =>
+      patchWater(key, val, `湖泊${label}`);
+
+    return (
+      <div data-editor="pascal-pool" data-water-id={pool.id}>
+        <div className={styles.row}>
+          <span className={styles.tag}>湿地湖泊 · 雕刻人工湖</span>
+          <span className={styles.valText}>{pool.name ?? pool.id}</span>
+        </div>
+        <div className={styles.row}>
+          <span className={styles.valText}>
+            湖盆、泥滩湿地与芦苇均来自你雕刻的真实地形；湖水颜色与光学参数参照海洋面板
+          </span>
+        </div>
+        <div className={styles.row}>
+          <label>自动水位</label>
+          <span className={styles.valText} data-testid="pool-auto-level">{auto.toFixed(2)} m</span>
+        </div>
+        <Range
+          label="水位微调"
+          value={pool.waterLevelOffset ?? 0}
+          min={-3}
+          max={3}
+          step={0.1}
+          onChange={(v) => patchPool({ waterLevelOffset: v }, '人工湖水位微调')}
+          onCommit={() => commit('人工湖水位微调')}
+        />
+        <div className={styles.groupTitle}>海洋配色预设</div>
+        <div className={styles.oceanPresetRow} data-lake-ocean-presets>
+          {LAKE_OCEAN_PRESET_NAMES.map((name) => (
+            <button
+              key={name}
+              type="button"
+              className={activePreset === name ? styles.segActive : undefined}
+              onClick={() => patchPool({
+                waterOverrides: { ...(pool.waterOverrides ?? {}), ...lakeOceanPresetOverrides(name) },
+              }, `湖泊海洋配色 ${name}`, true)}
+            >{name}</button>
+          ))}
+        </div>
+        {lakeGroups.map((group) => (
+          <div key={group.id} data-lake-ocean-group={group.id}>
+            <div className={styles.groupTitle}>{group.label}</div>
+            {LAKE_OCEAN_PARAM_SPECS.filter((s) => s.group === group.id).map((spec) => (
+              spec.kind === 'color'
+                ? <ColorPick
+                    key={spec.id}
+                    label={spec.label}
+                    value={String(ocean[spec.id])}
+                    onChange={(v) => patchOcean(spec.id, v, spec.label)}
+                  />
+                : <Range
+                    key={spec.id}
+                    label={spec.label}
+                    value={Number(ocean[spec.id])}
+                    min={spec.min ?? 0}
+                    max={spec.max ?? 1}
+                    step={spec.step ?? 0.01}
+                    onChange={(v) => patchOcean(spec.id, v, spec.label)}
+                    onCommit={() => commit(`湖泊${spec.label}`)}
+                  />
+            ))}
+          </div>
+        ))}
+        <Range
+          label="水下窗外透明度"
+          value={Number(pool.waterOverrides?.['underwaterTransparency'] ?? 0.56)}
+          min={0}
+          max={0.9}
+          step={0.02}
+          onChange={(v) => patchWater('underwaterTransparency', v, '水下窗外透明度')}
+          onCommit={() => commit('水下窗外透明度')}
+        />
+        <div className={styles.actions}>
+          <button type="button" aria-label="继续雕刻湖盆" onClick={() => {
+            const ed = useEditorStore.getState();
+            ed.setToolOptions({ terrainMode: 'lower', terrainRadius: 8, terrainStrength: 0.35 });
+            ed.setTool('terrain');
+            useRiverSculptStore.getState().start(pool.id, 'pool');
+          }}>继续雕刻湖盆</button>
+          <button type="button" className={styles.danger} aria-label="删除人工湖" onClick={() => {
+            store.removeWater(pool.id);
+            commit('删除湿地湖泊');
+          }}>删除人工湖</button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div data-editor="pascal-pool" data-water-id={pool.id}>

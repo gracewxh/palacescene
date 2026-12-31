@@ -30,6 +30,7 @@ import {
   parsePaintSpec,
 } from '../tools/paintSpecs';
 import type { ToolName } from '../types';
+import { useRiverSculptStore } from '../river/sculptSession';
 
 const CATEGORY_TITLES = {
   build: 'Build',
@@ -61,6 +62,8 @@ export default function CategoryPanel(): JSX.Element | null {
   const tool = useEditorStore((state) => state.tool);
   const options = useEditorStore((state) => state.toolOptions);
   const customTextures = useSceneStore((state) => state.meta.customTextures);
+  const sculptActive = useRiverSculptStore((state) => state.active);
+  const sculptKind = useRiverSculptStore((state) => state.kind);
 
   const modelInputRef = useRef<HTMLInputElement>(null);
   const paintInputRef = useRef<HTMLInputElement>(null);
@@ -69,6 +72,21 @@ export default function CategoryPanel(): JSX.Element | null {
   if (activeCategory === null) return null;
 
   const pickTool = (id: ToolName): void => {
+    if (id === 'river' || id === 'pool') {
+      // 河流 / 人工湖入口都自动切到地形下压笔刷，由用户雕出真实高度场后再铺岸带与水面
+      const ed = useEditorStore.getState();
+      ed.setToolOptions({
+        terrainMode: 'lower',
+        terrainRadius: id === 'pool' ? 8 : 6,
+        terrainStrength: 0.35,
+      });
+      ed.setTool('terrain');
+      useRiverSculptStore.getState().start(undefined, id);
+      showToast(id === 'pool'
+        ? '已进入湖泊雕刻：按住左键下压挖出湖盆，完成后点右侧「完成湖泊」'
+        : '已进入河流雕刻：按住左键下压挖出河道，完成后点右侧「完成河流」');
+      return;
+    }
     useEditorStore.getState().setTool(id);
   };
 
@@ -132,7 +150,8 @@ export default function CategoryPanel(): JSX.Element | null {
   };
 
   const toolItemClass = (id: ToolName, extra: string): string =>
-    tool === id ? `${extra} ${styles.toolItemActive}` : extra;
+    tool === id || (sculptActive && sculptKind === id)
+      ? `${extra} ${styles.toolItemActive}` : extra;
 
   /* ---------- 当前笔刷显示 ---------- */
   const parsed = parsePaintSpec(options.paintSpec, customTextures);

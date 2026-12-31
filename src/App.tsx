@@ -10,6 +10,7 @@ import { applyRailingHighlight, SelectionBoxOverlay } from './scene/selectionHig
 import { createSceneHistoryAdapter, setSeaFloorY, useSceneStore } from './scene/sceneStore';
 import { WalkController, WALK_COAST_HINT, WALK_HINT } from './scene/WalkController';
 import { lakeUnderwaterAt, useWaterStore } from './pascalWater/waterStore';
+import { useRiverSculptStore } from './river/sculptSession';
 import { moveCameraToShore } from './scene/shoreView';
 import {
   animateBuildingOpenings,
@@ -240,7 +241,10 @@ export default function App(): JSX.Element {
         perspectiveCamera.position.z,
         useWaterStore.getState(),
       );
-      const label = lakeUnder === null ? null : lakeUnder.kind === 'pool' ? '人工湖' : '天然湖';
+      const label = lakeUnder === null ? null
+        : lakeUnder.kind === 'pool' ? '人工湖'
+        : lakeUnder.kind === 'river' ? '冰川河'
+        : '天然湖';
       setUnderwaterLakeLabel((prev) => (prev === label ? prev : label));
       // 水下仰视时收起接地罗盘的太阳轨迹弧线，避免辅助线像实体管一样穿过水面画面
       const solarArc = useSceneStore.getState().attachedScene?.getObjectByName('compass-solar-arc');
@@ -342,7 +346,12 @@ export default function App(): JSX.Element {
 
     /* ---------- 编辑器 store 订阅 ---------- */
     const unsubscribeEditor = useEditorStore.subscribe((state, prev) => {
-      if (state.tool !== prev.tool) toolManager.setActiveTool(state.tool);
+      if (state.tool !== prev.tool) {
+        toolManager.setActiveTool(state.tool);
+        if (state.tool !== 'terrain' && useRiverSculptStore.getState().active) {
+          useRiverSculptStore.getState().cancel();
+        }
+      }
 
       // 选中栏杆时材质加暖橙自发光（取消选中 / 改选其它对象时恢复）
       if (state.selection !== prev.selection) applyRailingHighlight();

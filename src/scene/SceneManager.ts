@@ -38,6 +38,7 @@ import {
   setPoolRefractionTarget,
   useWaterStore,
 } from '../pascalWater';
+import { initGlacialRiverController, type GlacialRiverController } from '../river';
 
 const BACKGROUND_COLOR = 0x1b1b1b;
 
@@ -220,6 +221,8 @@ export class SceneManager {
   private compass: GroundCompass | null = null;
   /** 默认编辑器下 Pascal 人工湖的屏幕折射副本（不含水面，保留瓷砖池衬与地形） */
   private waterRefractionRT: THREE.WebGLRenderTarget | null = null;
+  /** 原版 glacial-valley 河流系统（仅河，无山） */
+  private glacialRiver: GlacialRiverController | null = null;
 
   private constructor() {}
 
@@ -559,6 +562,7 @@ export class SceneManager {
     window.addEventListener('resize', this.handleWindowResize);
     this.resize();
     this.applyCoastConfig();
+    this.glacialRiver = initGlacialRiverController(scene);
     this.rafId = requestAnimationFrame(this.tick);
   }
 
@@ -992,6 +996,7 @@ export class SceneManager {
     const rh = Math.max(1, Math.round(height * dpr));
     if (this.waterRefractionRT === null) {
       const rt = new THREE.WebGLRenderTarget(rw, rh, {
+        type: THREE.HalfFloatType,
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
         depthBuffer: true,
@@ -1128,6 +1133,7 @@ export class SceneManager {
     }
     // 海岸环境：相机最终位姿确定后推进海面 / 天空 / 粒子并判断是否入水，再渲染
     if (this.coast !== null) this.coast.update(dt, camera);
+    this.glacialRiver?.tick(dt, this.solarDir);
     this.renderFrame();
     // 本帧绘制完成后再触发叠加层（R3F invalidate）：相机已是本帧最终姿态
     this.afterRenderCallback?.(dt);

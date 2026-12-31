@@ -31,7 +31,7 @@ async function screenPoint(
   };
 }
 
-test('Pascal 人工湖：放置 → 检查器调预设与湖底卵石 → 删除（无 WebGL 编译错误）', async ({ page }) => {
+test('Pascal 人工湖：雕刻湖盆 → 检查器调海洋水色参数与湿地 → 删除（无 WebGL 编译错误）', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
   page.on('console', (msg) => {
@@ -45,25 +45,35 @@ test('Pascal 人工湖：放置 → 检查器调预设与湖底卵石 → 删除
   await page.locator('[data-category="build"]').click();
   await expect(page.locator('[data-category-panel="build"] [data-tool="pool"]')).toContainText('人工湖');
   await page.locator('[data-category-panel="build"] [data-tool="pool"]').click();
-  const p = await screenPoint(canvas, 6, 0, 2);
-  await page.mouse.click(p.x, p.y);
+  await expect(page.locator('[data-editor="pool-sculpt"]')).toBeVisible();
+  const a = await screenPoint(canvas, -10, 0, -10);
+  const b = await screenPoint(canvas, 6, 0, -10);
+  for (let pass = 0; pass < 6; pass += 1) {
+    const from = pass % 2 === 0 ? a : b;
+    const to = pass % 2 === 0 ? b : a;
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 18 });
+    await page.mouse.up();
+  }
+  await page.getByRole('button', { name: '完成湖泊' }).click();
 
   const inspector = page.locator('[data-editor="pascal-pool"]');
   await expect(inspector).toBeVisible();
-  await expect(inspector.getByText('Pascal 人工湖')).toBeVisible();
-  await expect(inspector.locator('select[aria-label="湖底卵石"]')).toBeVisible();
+  await expect(inspector.getByText('湿地湖泊 · 雕刻人工湖')).toBeVisible();
 
-  // 切换水预设与湖底卵石配色，触发 GLSL / 几何重建
-  await inspector.getByRole('button', { name: 'Vivid Aqua' }).click();
-  await inspector.locator('select[aria-label="湖底卵石"]').selectOption('blue-mosaic');
-  await expect(inspector.locator('select[aria-label="湖底卵石"]')).toHaveValue('blue-mosaic');
-  await inspector.getByRole('button', { name: '暴雨' }).click();
+  // 切换海洋配色预设与湖水颜色参数，触发 GLSL / 几何重建
+  await inspector.getByRole('button', { name: 'Golden Hour' }).click();
+  await inspector.getByRole('button', { name: 'Stormy Seas' }).click();
+  await inspector.getByLabel('浅水色').fill('#2aeafe');
+  await inspector.getByLabel('清澈度').fill('1.6');
 
-  // 切回选择工具点击湖底，应能重新选中并显示同一湖的检查器
+  // 切回选择工具点击湿地岸带，应能重新选中并显示同一湖的检查器
   await page.locator('[data-tool="select"]').click();
+  const p = await screenPoint(canvas, -2, 0, -10);
   await page.mouse.click(p.x, p.y);
   await expect(inspector).toBeVisible();
-  await expect(inspector.locator('select[aria-label="湖形"]')).toBeVisible();
+  await expect(inspector.getByRole('button', { name: '继续雕刻湖盆' })).toBeVisible();
 
   await inspector.getByRole('button', { name: '删除人工湖' }).click();
   await expect(inspector).toHaveCount(0);

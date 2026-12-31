@@ -13,33 +13,11 @@ import { createPoolWaterMaterial, poolSharedUniforms, poolWaveSimulation, setPas
 import { createLakeBedMaterial } from './poolFinish';
 import { applyPoolExcavation, buildLakeBedGeometry, buildLakeWaterGeometry, createPoolOutline } from './poolGeometry';
 import { resolveWaterSettings } from './poolPresets';
-import {
-  buildRiverAlluvialGeometry,
-  buildRiverBedGeometry,
-  buildRiverSurfaceGeometry,
-} from './riverGeometry';
-import {
-  buildRiverProfile,
-  riverCutoutOutline,
-  riverPathOf,
-  snapRiverPathToBed,
-  terrainFieldFromHeights,
-  type RiverPath,
-  type RiverProfile,
-} from './riverRoute';
-import {
-  createRiverAlluvialMaterial,
-  createRiverBedMaterial,
-  createRiverWaterMaterial,
-  setRiverBankUniforms,
-  tickRiverSystems,
-} from './riverWater';
-import type { PascalPool, PascalPond, PascalRiver, PascalTerrainField, PondSurface, Point2 } from './types';
+import { terrainFieldFromHeights } from './terrainField';
+import type { PascalPool, PascalPond, PascalTerrainField, PondSurface, Point2 } from './types';
 
 export * from './types';
-export * from './riverRoute';
-export * from './riverGeometry';
-export * from './riverWater';
+export * from '../river';
 export { POND_LEVEL_STEP, analyzePondBasin, buildPondSurface, buildPondContourPositions, nextPondLevel, pondSurfaceDepthAt, surfaceHeightAt } from './pondBasin';
 export { createPascalPondMaterial, POND_WATER_APPEARANCE, tickPondWater, setPondSunDirection } from './pondAppearance';
 export { extractPondShorelineContours, createPondShoreDistances, buildPondShoreGeometry } from './pondShoreline';
@@ -227,91 +205,15 @@ export function buildPascalPool(
   return { group, outline, waterMaterial, linerMaterial };
 }
 
-export interface BuiltRiver {
-  group: THREE.Group;
-  path: RiverPath;
-  profile: RiverProfile;
-  /** 地形裁剪轮廓（世界 XZ），传给 setTerrainPoolCutouts */
-  outline: Point2[];
-}
-
-/** 构建写实自然河流（非对称冲积滩 + 连续纵坡多层流向波水面 + 湿润岸线） */
-export function buildPascalRiver(river: PascalRiver, terrain: PascalTerrainField): BuiltRiver | null {
-  setRiverBankUniforms(river);
-  let path = riverPathOf(river);
-  if (path.stations.length < 2 || path.length < 2) return null;
-  // 注入已有河床：轻微吸附到真实槽心，使流动水精准落入事先挖好的河槽
-  if (river.useExistingBed) path = snapRiverPathToBed(path, river, terrain);
-  const profile = buildRiverProfile(river, path, terrain);
-  const outline = riverCutoutOutline(river, path);
-  if (outline.length < 3) return null;
-
-  const impactsUniform: THREE.IUniform<THREE.Vector4[]> = {
-    value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, -100, 0)),
-  };
-  const countUniform: THREE.IUniform<number> = { value: 0 };
-  const rockWakesUniform: THREE.IUniform<THREE.Vector4[]> = {
-    value: Array.from({ length: 16 }, () => new THREE.Vector4(0, 0, 1, 0)),
-  };
-  const wakeCountUniform: THREE.IUniform<number> = { value: 0 };
-
-  const group = new THREE.Group();
-  group.name = 'river-assembly';
-  group.userData.waterId = river.id;
-  group.userData.waterKind = 'river';
-  group.userData.isPascalRiver = true;
-  group.userData.waterLevels = [...profile.levels];
-  group.userData.fallPositions = [...profile.fallPositions];
-
-  const bed = new THREE.Mesh(
-    buildRiverBedGeometry(river, path, profile, terrain),
-    createRiverBedMaterial(river),
-  );
-  bed.name = 'river-bed';
-  bed.castShadow = false;
-  bed.receiveShadow = true;
-  bed.userData.waterId = river.id;
-  bed.userData.waterKind = 'river';
-  group.add(bed);
-
-  // 凸岸冲积滩与两岸湿润深色过渡带（贴真实地形，接收暖阳软阴影）
-  const alluvial = new THREE.Mesh(
-    buildRiverAlluvialGeometry(river, path, profile, terrain),
-    createRiverAlluvialMaterial(),
-  );
-  alluvial.name = 'river-alluvial';
-  alluvial.castShadow = false;
-  alluvial.receiveShadow = true;
-  alluvial.renderOrder = 1;
-  alluvial.userData.waterId = river.id;
-  alluvial.userData.waterKind = 'river';
-  group.add(alluvial);
-
-  const waterMaterial = createRiverWaterMaterial(
-    river, impactsUniform, countUniform, rockWakesUniform, wakeCountUniform,
-  );
-  // 单一连续纵坡水面贯穿全河：跌坎处顺坡陡降，不再切出横向断边露出河床
-  const surfaceGeo = buildRiverSurfaceGeometry(river, path, profile, terrain, 'all');
-  if (surfaceGeo) {
-    const water = new THREE.Mesh(surfaceGeo, waterMaterial);
-    water.name = 'river-water-0';
-    water.renderOrder = 2;
-    water.userData.waterId = river.id;
-    water.userData.waterKind = 'river';
-    group.add(water);
-  }
-
-  return { group, path, profile, outline };
-}
-
 /**
  * 地形雕刻时从「已开挖显示高度」反推基础高度，避免人工湖坑在每次笔刷抬笔后重复叠加下沉。
  * 做法：对当前基础高度单独计算每座人工湖的开挖结果，把实测高度与该结果的差值累加回基础高度。
  */
 export function undoPoolExcavation(heights: Float32Array, pools: readonly PascalPool[]): Float32Array {
-  if (pools.length === 0) return heights;
+  const paramPools = pools.filter((p) => p.origin !== 'sculpt');
+  if (paramPools.length === 0) return heights;
   const base = Float32Array.from(heights);
-  for (const pool of pools) {
+  for (const pool of paramPools) {
     const display = applyPoolExcavation(base, [pool]);
     for (let i = 0; i < base.length; i += 1) base[i] += heights[i]! - display[i]!;
   }
@@ -321,11 +223,13 @@ export function undoPoolExcavation(heights: Float32Array, pools: readonly Pascal
 export function tickPascalWater(dt: number): void {
   tickPondWater(dt);
   tickPoolWater(dt);
-  tickRiverSystems(dt);
 }
 
 /** 折射 Pass 中只隐藏水面 / 水帘 / 飞溅，保留瓷砖池底、河床岩石与地形可见 */
 export function setPascalWaterSurfaceVisible(scene: THREE.Scene | null, visible: boolean): void {
+  scene?.getObjectByName('glacial-river-root')?.traverse((obj) => {
+    if (obj.name === 'river-water-glacial') obj.visible = visible;
+  });
   const root = scene?.getObjectByName('pascal-water');
   if (!root) return;
   root.traverse((obj) => {
@@ -333,9 +237,8 @@ export function setPascalWaterSurfaceVisible(scene: THREE.Scene | null, visible:
       obj.visible = visible;
     } else if (
       obj.name.startsWith('river-') &&
-      obj.name !== 'river-bed' &&
+      obj.name !== 'river-bed-fine' &&
       obj.name !== 'river-rocks' &&
-      obj.name !== 'river-alluvial' &&
       obj.name !== 'river-grass'
     ) {
       obj.visible = visible;
@@ -345,7 +248,8 @@ export function setPascalWaterSurfaceVisible(scene: THREE.Scene | null, visible:
 
 export function hasPascalWater(scene: THREE.Scene | null): boolean {
   const root = scene?.getObjectByName('pascal-water');
-  return Boolean(root && root.children.length > 0);
+  const glacial = scene?.getObjectByName('glacial-river-root');
+  return Boolean((root && root.children.length > 0) || (glacial && glacial.children.length > 0));
 }
 
 export function setPoolRefractionTarget(

@@ -74,6 +74,7 @@ import type { BuildingRec } from '../building/types';
 import { BuildingEditor } from './BuildingEditor';
 import WaterEditor from './WaterEditor';
 import { useWaterStore } from '../pascalWater/waterStore';
+import { useRiverSculptStore } from '../river/sculptSession';
 
 /* =========================================================
    通用小组件与派生辅助
@@ -1285,6 +1286,7 @@ function findEntity(
 function Inspector(): JSX.Element {
   const selection = useEditorStore((state) => state.selection);
   const waterSelected = useWaterStore((state) => state.selected);
+  const sculptActive = useRiverSculptStore((state) => state.active);
   const collapsed = useUiStore((state) => state.collapsed.inspector);
   const toggleCollapsed = useUiStore((state) => state.toggleCollapsed);
   const showToast = useUiStore((state) => state.showToast);
@@ -1442,7 +1444,7 @@ function Inspector(): JSX.Element {
       />
       {!collapsed && (
         <div className={styles.body}>
-          {waterSelected !== null ? (
+          {waterSelected !== null || sculptActive ? (
             <WaterEditor />
           ) : entity === null ? (
             <div className={styles.empty} data-inspector-empty>

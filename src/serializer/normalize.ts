@@ -751,6 +751,16 @@ function pascalPoolsValue(raw: unknown): PascalPool[] {
         ? item['waterPreset'] as WaterPreset : 'crystal-clear',
       waterMode: item['waterMode'] === 'calm' || item['waterMode'] === 'storm' ? item['waterMode'] : 'base',
       waterOverrides: Object.keys(overrides).length > 0 ? overrides : undefined,
+      ...(item['origin'] === 'sculpt'
+        ? {
+            origin: 'sculpt' as const,
+            sculptMaskB64: typeof item['sculptMaskB64'] === 'string' ? item['sculptMaskB64'] : undefined,
+            autoWaterLevel: typeof item['autoWaterLevel'] === 'number' && Number.isFinite(item['autoWaterLevel'])
+              ? item['autoWaterLevel'] : undefined,
+            waterLevelOffset: typeof item['waterLevelOffset'] === 'number' && Number.isFinite(item['waterLevelOffset'])
+              ? Math.max(-5, Math.min(5, item['waterLevelOffset'])) : undefined,
+          }
+        : {}),
       name: typeof item['name'] === 'string' ? item['name'] : undefined,
     });
   }
@@ -769,33 +779,35 @@ function pascalRiversValue(raw: unknown): PascalRiver[] {
         centerline.push([finiteOr(p[0], 0), finiteOr(p[1], 0)]);
       }
     }
-    if (centerline.length < 2) continue;
+    const origin = item['origin'] === 'sculpt' ? 'sculpt' : 'route';
+    if (origin === 'route' && centerline.length < 2) continue;
+    if (origin === 'sculpt' && typeof item['sculptMaskB64'] !== 'string') continue;
     const quality = WATER_QUALITIES.includes(item['quality'] as WaterQuality)
       ? item['quality'] as WaterQuality : 'clear';
     out.push({
       id: item['id'],
       centerline,
-      width: Math.max(1.5, Math.min(30, finiteOr(item['width'], 4))),
-      depth: Math.max(0.4, Math.min(8, finiteOr(item['depth'], 1.4))),
-      drop: Math.max(0, Math.min(20, finiteOr(item['drop'], 2.2))),
-      steps: Math.max(1, Math.min(5, Math.round(finiteOr(item['steps'], 2)))),
-      rockDensity: Math.max(0, Math.min(1, finiteOr(item['rockDensity'], 0.65))),
-      splashStrength: Math.max(0, Math.min(1.5, finiteOr(item['splashStrength'], 0.8))),
+      width: Math.max(3, Math.min(30, finiteOr(item['width'], 12))),
+      depth: Math.max(0.3, Math.min(6, finiteOr(item['depth'], 1.5))),
+      drop: Math.max(0, Math.min(20, finiteOr(item['drop'], 0.8))),
+      bedAmplitude: Math.max(0, Math.min(2, finiteOr(item['bedAmplitude'], 1.3))),
+      meander: Math.max(0, Math.min(1, finiteOr(item['meander'], finiteOr(item['curvature'], 0.55)))),
+      barStretch: Math.max(1.5, Math.min(12, finiteOr(item['barStretch'], 5))),
+      rockDensity: Math.max(0, Math.min(1, finiteOr(item['rockDensity'], 0.55))),
+      splashStrength: Math.max(0, Math.min(1.5, finiteOr(item['splashStrength'], 0.85))),
       quality,
       waterCover: typeof item['waterCover'] === 'number' && Number.isFinite(item['waterCover'])
         ? Math.max(0.1, Math.min(0.9, item['waterCover'])) : undefined,
-      curvature: Math.max(0, Math.min(1, finiteOr(item['curvature'], 0.55))),
-      widthVariation: Math.max(0, Math.min(1, finiteOr(item['widthVariation'], 0.4))),
       randomSeed: typeof item['randomSeed'] === 'number' && Number.isFinite(item['randomSeed'])
         ? Math.max(0, Math.min(999999, Math.round(item['randomSeed']))) : undefined,
       flowSpeed: Math.max(0.2, Math.min(2.5, finiteOr(item['flowSpeed'], 1))),
-      bankFadeWidth: typeof item['bankFadeWidth'] === 'number' && Number.isFinite(item['bankFadeWidth'])
-        ? Math.max(0, Math.min(1.4, item['bankFadeWidth'])) : undefined,
-      wetBankWidth: typeof item['wetBankWidth'] === 'number' && Number.isFinite(item['wetBankWidth'])
-        ? Math.max(0.2, Math.min(2.8, item['wetBankWidth'])) : undefined,
-      useExistingBed: item['useExistingBed'] === true ? true : undefined,
+      flowDirection: ((finiteOr(item['flowDirection'], 0) % 360) + 360) % 360,
+      origin,
+      sculptMaskB64: typeof item['sculptMaskB64'] === 'string' ? item['sculptMaskB64'] : undefined,
+      autoWaterLevel: typeof item['autoWaterLevel'] === 'number' && Number.isFinite(item['autoWaterLevel'])
+        ? item['autoWaterLevel'] : undefined,
       waterLevelOffset: typeof item['waterLevelOffset'] === 'number' && Number.isFinite(item['waterLevelOffset'])
-        ? Math.max(-0.3, Math.min(2.5, item['waterLevelOffset'])) : undefined,
+        ? Math.max(-5, Math.min(5, item['waterLevelOffset'])) : undefined,
       name: typeof item['name'] === 'string' ? item['name'] : undefined,
     });
   }

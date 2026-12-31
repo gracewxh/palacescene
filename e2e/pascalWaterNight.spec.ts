@@ -84,9 +84,20 @@ test('Pascal 人工湖：夜间水面随昼夜光照变暗，不再按白天高�
 
   await page.locator('[data-category="build"]').click();
   await page.locator('[data-category-panel="build"] [data-tool="pool"]').click();
-  const p = await screenPoint(canvas, 4, 0, 4);
-  await page.mouse.click(p.x, p.y);
+  await expect(page.locator('[data-editor="pool-sculpt"]')).toBeVisible();
+  const a = await screenPoint(canvas, -10, 0, -10);
+  const b = await screenPoint(canvas, 6, 0, -10);
+  for (let pass = 0; pass < 6; pass += 1) {
+    const from = pass % 2 === 0 ? a : b;
+    const to = pass % 2 === 0 ? b : a;
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 18 });
+    await page.mouse.up();
+  }
+  await page.getByRole('button', { name: '完成湖泊' }).click();
   await expect(page.locator('[data-editor="pascal-pool"]')).toBeVisible();
+  const p = await screenPoint(canvas, 4, 0, 4);
   await page.mouse.move(p.x, p.y);
   for (let i = 0; i < 4; i += 1) await page.mouse.wheel(0, -180);
   await page.waitForTimeout(800);

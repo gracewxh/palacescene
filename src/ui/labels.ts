@@ -191,7 +191,7 @@ export const BUILD_TOOL_ITEMS: readonly CategoryToolItem[] = [
     tool: 'pool',
     label: '人工湖',
     en: 'Artificial Lake',
-    title: 'Pascal 人工湖：点击地面放置，右侧检查器调水预设 / 湖底卵石 / 波浪',
+    title: '湿地湖泊：自动切到地形下压笔刷，雕出真实湖盆后点「完成湖泊」铺泥滩湿地、芦苇与 Pascal 湖水',
   },
 ];
 
@@ -209,7 +209,7 @@ export const NATURE_TOOL_ITEMS: readonly CategoryToolItem[] = [
     tool: 'river',
     label: '河流',
     en: 'River',
-    title: 'Pascal 河流：按住拖动画河道，自动生成高度差跌坎与落水击石，右侧调参',
+    title: '冰川河谷河流：自动切到地形雕刻工具，雕出河道后点「完成河流」铺卵石与河水；不含程序随机高度场与山体',
   },
 ];
 

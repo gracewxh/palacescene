@@ -42,8 +42,18 @@ test('Pascal 人工湖：漫游可走进水下，HUD 显示水下标记', async 
 
   await page.locator('[data-category="build"]').click();
   await page.locator('[data-category-panel="build"] [data-tool="pool"]').click();
-  const p = await screenPoint(canvas, 3, 0, 3);
-  await page.mouse.click(p.x, p.y);
+  await expect(page.locator('[data-editor="pool-sculpt"]')).toBeVisible();
+  const a = await screenPoint(canvas, -6, 0, 3);
+  const b = await screenPoint(canvas, 8, 0, 3);
+  for (let pass = 0; pass < 6; pass += 1) {
+    const from = pass % 2 === 0 ? a : b;
+    const to = pass % 2 === 0 ? b : a;
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 18 });
+    await page.mouse.up();
+  }
+  await page.getByRole('button', { name: '完成湖泊' }).click();
   await expect(page.locator('[data-editor="pascal-pool"]')).toBeVisible();
   await page.screenshot({ path: 'screenshots/pascal-pool-exterior.png' });
 

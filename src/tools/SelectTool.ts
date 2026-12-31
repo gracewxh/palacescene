@@ -64,17 +64,23 @@ export class SelectTool extends BaseTool {
   private pickPascalWater(
     event: Parameters<BaseTool['onPointerUp']>[0],
   ): { kind: 'pond' | 'pool' | 'river'; id: string } | null {
-    const root = this.ctx?.scene.getObjectByName('pascal-water');
-    if (!root || !this.ctx) return null;
+    if (!this.ctx) return null;
+    // 河流属于独立的 glacial-river-root，需与 pascal-water 一起按射线距离拾取
+    const roots: THREE.Object3D[] = [];
+    for (const name of ['pascal-water', 'glacial-river-root']) {
+      const root = this.ctx.scene.getObjectByName(name);
+      if (root) roots.push(root);
+    }
+    if (roots.length === 0) return null;
     const raycaster = raycasterFromEvent(this.ctx, event);
     if (!raycaster) return null;
     this.ctx.scene.updateMatrixWorld(true);
-    const hits = raycaster.intersectObjects([root], true);
+    const hits = raycaster.intersectObjects(roots, true);
     for (const hit of hits) {
       let cur: THREE.Object3D | null = hit.object;
       let id: string | null = null;
       let kind: 'pond' | 'pool' | 'river' | null = null;
-      while (cur && cur !== root.parent) {
+      while (cur) {
         if (typeof cur.userData['waterId'] === 'string') id = cur.userData['waterId'] as string;
         const wk = cur.userData['waterKind'];
         if (wk === 'river' || wk === 'pool' || wk === 'pond') kind = wk;
@@ -94,7 +100,7 @@ export class SelectTool extends BaseTool {
     if (waterStore.selected) {
       const label = waterStore.selected.kind === 'pond'
         ? 'Pascal 天然湖'
-        : waterStore.selected.kind === 'river' ? 'Pascal 河流' : 'Pascal 人工湖';
+        : waterStore.selected.kind === 'river' ? '冰川河谷河流' : 'Pascal 人工湖';
       waterStore.removeWater(waterStore.selected.id);
       pushHistory(`删除${label}`);
       return true;
